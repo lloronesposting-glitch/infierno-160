@@ -1,0 +1,6 @@
+{
+  "name": "INFERNO 160 — Doom 1993 Micro-Engine",
+  "description": "Motor raycaster retro inspirado en Doom 1993 a resolución nativa de 160x192 píxeles con auto-aim sutil, velocidad frenética y cero descargas pesadas.",
+  "requestFramePermissions": [],
+  "majorCapabilities": []
+}
