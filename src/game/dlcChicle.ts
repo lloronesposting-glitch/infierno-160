@@ -1,5 +1,5 @@
 import { WEAPON_SPECS } from './aimAssist';
-import { BoosterOption, BoosterRarity, DlcModifiers, EnemyKind, WeaponId } from './types';
+import { BoosterOption, BoosterRarity, BossHudInfo, DlcModifiers, Enemy, EnemyKind, WeaponId } from './types';
 
 export const CLICHE_PENTAGRAMS: ReadonlyArray<{ x: number; y: number }> = [
   { x: 17.0, y: 22.5 },
@@ -11,6 +11,49 @@ export const CLICHE_PENTAGRAMS: ReadonlyArray<{ x: number; y: number }> = [
 
 export const DASH_IFRAME_DURATION = 0.16;
 export const DASH_IFRAME_GUARD_COOLDOWN = 0.65;
+export const CYBERDEMON_MAX_HP = 2600;
+export const SUCCUBUS_MAX_HP = 3800;
+export const HELLLORD_MAX_HP = 4200;
+
+export function getBossDisplayName(kind: EnemyKind): string {
+  if (kind === 'helllord') return 'SEÑOR DEL INFIERNO · JEFE FINAL';
+  if (kind === 'succubus') return 'SÚCUBO REINA · SEÑORA DEL ABISMO';
+  return 'CYBERDEMON · TITÁN DEL ABISMO';
+}
+
+export function extractBossHudList(enemies: ReadonlyArray<Enemy>): BossHudInfo[] {
+  const list: BossHudInfo[] = [];
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    if (!e.active || e.corpse || e.hp <= 0) continue;
+    if (e.kind !== 'cyberdemon' && e.kind !== 'succubus' && e.kind !== 'helllord') continue;
+    list.push({
+      id: e.id,
+      kind: e.kind,
+      name: getBossDisplayName(e.kind),
+      hp: Math.round(e.hp),
+      maxHp: e.maxHp,
+      shieldHp: Math.round(e.shieldHp),
+      shieldMaxHp: e.shieldMaxHp,
+      shieldTimer: Math.round(e.shieldTimer * 10) / 10,
+    });
+  }
+  return list;
+}
+
+export function getClicheBossDamageMultiplier(dlcMode: boolean, round: number): number {
+  if (dlcMode && round > 0 && round % 15 === 0 && round % 20 !== 0) {
+    return 0.4; // Round 15 Cyberdemon + Succubus deal 60% less damage
+  }
+  return 1;
+}
+
+export function getClicheBossCooldownMultiplier(dlcMode: boolean, round: number): number {
+  if (dlcMode && round > 0 && round % 15 === 0 && round % 20 !== 0) {
+    return 1.9; // Round 15 bosses fire much less frequently to keep frame pacing smooth
+  }
+  return 1;
+}
 
 export const RARITY_META: Record<
   BoosterRarity,
@@ -579,17 +622,7 @@ export function buildClicheWave(
       banner = `RONDA ${round} · JEFE: CYBERDEMON`;
     }
 
-    const escortCount = Math.min(5, 2 + Math.floor(round / 8));
-    const escortKinds: EnemyKind[] =
-      round >= 15 ? ['baron', 'pinky', 'imp', 'baron'] : ['imp', 'pinky', 'baron', 'trooper'];
-    for (let i = 0; i < escortCount; i++) {
-      const pt = safePentagrams[(i + round) % safePentagrams.length] || northWest;
-      spawns.push({
-        kind: escortKinds[(round + i) % escortKinds.length],
-        x: pt.x + (i % 2 === 0 ? -0.9 : 0.9),
-        y: pt.y + (i < 2 ? 0.9 : -0.9),
-      });
-    }
+    // Boss rounds (5, 10, 15, 20...) spawn ONLY the boss encounter with zero normal escorts
     return {
       spawns,
       banner,

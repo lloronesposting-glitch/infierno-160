@@ -307,51 +307,87 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({ hud, engineRef }) => {
         </div>
       </div>
 
-      {/* Center Deviating Aim-Bar Reticle + Boss Health Bar + Transient Sector Banner */}
+      {/* Center Deviating Aim-Bar Reticle + Multi-Boss Health Bars + Transient Sector Banner */}
       {hud.phase === 'playing' && (
         <>
-          {hud.bossMaxHp > 0 && (
+          {hud.bosses.length > 0 && (
             <div
               data-testid="boss-health-bar"
-              className="pointer-events-none fixed left-1/2 top-3 -translate-x-1/2 w-[260px] sm:w-[340px] border border-[#5c1e1b] bg-[#140b0b] px-3 py-1.5"
+              className="pointer-events-none fixed left-1/2 top-3 -translate-x-1/2 flex flex-col gap-1.5 w-[260px] sm:w-[340px]"
             >
-              <div className="flex items-baseline justify-between gap-2 text-[10px] font-bold tracking-widest text-[#fca5a5]">
-                <span>{hud.bossName}</span>
-                <span className="font-mono-num text-[#fef2f2]">
-                  {hud.bossHp}/{hud.bossMaxHp}
-                </span>
-              </div>
-              <div className="mt-1 h-2 w-full bg-[#2a1212] overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-[#dc2626] via-[#ef4444] to-[#f97316]"
-                  style={{ width: `${Math.max(0, Math.min(100, (hud.bossHp / hud.bossMaxHp) * 100))}%` }}
-                />
-              </div>
-              {hud.bossShieldMaxHp > 0 && hud.bossShieldHp > 0 && (
-                <div data-testid="boss-shield-bar" className="mt-1.5">
-                  <div className="flex items-baseline justify-between gap-2 text-[9px] font-bold tracking-widest text-[#f9a8d4]">
-                    <span>BARRERA ABISAL · {hud.bossShieldTimer.toFixed(1)}s</span>
-                    <span className="font-mono-num text-[#fdf2f8]">
-                      {hud.bossShieldHp}/{hud.bossShieldMaxHp}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 h-1.5 w-full bg-[#2e1026] overflow-hidden">
+              {hud.bosses.map((b) => {
+                const isSuccubus = b.kind === 'succubus';
+                const isHelllord = b.kind === 'helllord';
+                return (
+                  <div
+                    key={b.id}
+                    data-testid={`boss-health-bar-${b.kind}`}
+                    className={`border px-3 py-1.5 ${
+                      isSuccubus
+                        ? 'border-[#701a4b] bg-[#160a14]'
+                        : isHelllord
+                        ? 'border-[#7c2d12] bg-[#160a08]'
+                        : 'border-[#5c1e1b] bg-[#140b0b]'
+                    }`}
+                  >
                     <div
-                      className="h-full bg-gradient-to-r from-[#db2777] via-[#ec4899] to-[#f472b6]"
-                      style={{
-                        width: `${Math.max(0, Math.min(100, (hud.bossShieldHp / hud.bossShieldMaxHp) * 100))}%`,
-                      }}
-                    />
+                      className={`flex items-baseline justify-between gap-2 text-[10px] font-bold tracking-widest ${
+                        isSuccubus ? 'text-[#f9a8d4]' : 'text-[#fca5a5]'
+                      }`}
+                    >
+                      <span className="truncate">{b.name}</span>
+                      <span className="font-mono-num text-[#fef2f2] shrink-0">
+                        {b.hp}/{b.maxHp}
+                      </span>
+                    </div>
+                    <div className="mt-1 h-2 w-full bg-[#2a1212] overflow-hidden">
+                      <div
+                        className={`h-full ${
+                          isSuccubus
+                            ? 'bg-gradient-to-r from-[#be185d] via-[#ec4899] to-[#f472b6]'
+                            : isHelllord
+                            ? 'bg-gradient-to-r from-[#b91c1c] via-[#ef4444] to-[#f59e0b]'
+                            : 'bg-gradient-to-r from-[#dc2626] via-[#ef4444] to-[#f97316]'
+                        }`}
+                        style={{ width: `${Math.max(0, Math.min(100, (b.hp / b.maxHp) * 100))}%` }}
+                      />
+                    </div>
+                    {b.shieldMaxHp > 0 && b.shieldHp > 0 && (
+                      <div data-testid="boss-shield-bar" className="mt-1.5">
+                        <div className="flex items-baseline justify-between gap-2 text-[9px] font-bold tracking-widest text-[#f9a8d4]">
+                          <span>BARRERA ABISAL · {b.shieldTimer.toFixed(1)}s</span>
+                          <span className="font-mono-num text-[#fdf2f8]">
+                            {b.shieldHp}/{b.shieldMaxHp}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 h-1.5 w-full bg-[#2e1026] overflow-hidden">
+                          <div
+                            className="h-full bg-gradient-to-r from-[#db2777] via-[#ec4899] to-[#f472b6]"
+                            style={{
+                              width: `${Math.max(0, Math.min(100, (b.shieldHp / b.shieldMaxHp) * 100))}%`,
+                            }}
+                          />
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
-              )}
+                );
+              })}
             </div>
           )}
 
           {hud.bannerText && (
             <div
               className={`pointer-events-none fixed left-1/2 -translate-x-1/2 text-center ${
-                hud.bossShieldHp > 0 ? 'top-24' : hud.bossMaxHp > 0 ? 'top-20' : 'top-16'
+                hud.bosses.length > 1
+                  ? hud.bosses.some((b) => b.shieldHp > 0)
+                    ? 'top-36'
+                    : 'top-28'
+                  : hud.bossShieldHp > 0
+                  ? 'top-24'
+                  : hud.bossMaxHp > 0
+                  ? 'top-20'
+                  : 'top-16'
               }`}
             >
               <div className="font-display text-xl sm:text-2xl font-extrabold tracking-widest text-[#f6d365] bg-[#0e0b0a] px-3 py-0.5 border border-[#f6d365]/30">

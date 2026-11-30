@@ -997,18 +997,18 @@ export function stepSharedHiveBrain(
             e.kind === 'helllord'
               ? e.attackPattern === 1
                 ? enraged
-                  ? 0.18
-                  : 0.22
+                  ? 0.24
+                  : 0.28
                 : enraged
-                ? 0.24
-                : 0.3
+                ? 0.32
+                : 0.38
               : e.kind === 'succubus'
               ? enraged
-                ? 0.28
-                : 0.34
+                ? 0.34
+                : 0.42
               : enraged
-              ? 0.32
-              : 0.4;
+              ? 0.36
+              : 0.44;
           e.hasAttackToken = true;
           activeAttackers++;
           telegraphedKind = e.kind;

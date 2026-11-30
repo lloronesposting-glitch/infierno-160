@@ -186,6 +186,17 @@ export interface AimTargetResult {
   distance: number;
 }
 
+export interface BossHudInfo {
+  id: number;
+  kind: EnemyKind;
+  name: string;
+  hp: number;
+  maxHp: number;
+  shieldHp: number;
+  shieldMaxHp: number;
+  shieldTimer: number;
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
   hp: number;
@@ -222,6 +233,7 @@ export interface HudSnapshot {
   bossShieldHp: number;
   bossShieldMaxHp: number;
   bossShieldTimer: number;
+  bosses: BossHudInfo[];
   lustyMode: boolean;
   showCheatList: boolean;
   debugMode: boolean;

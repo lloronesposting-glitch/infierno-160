@@ -33,14 +33,20 @@ import {
   CLICHE_PENTAGRAMS,
   collectBoosterAmmoGain,
   createDefaultDlcModifiers,
+  CYBERDEMON_MAX_HP,
   DASH_IFRAME_DURATION,
   DASH_IFRAME_GUARD_COOLDOWN,
+  extractBossHudList,
   generateBoosterChoices,
+  getClicheBossCooldownMultiplier,
+  getClicheBossDamageMultiplier,
+  HELLLORD_MAX_HP,
   isClicheBoosterRound,
   isClicheHellRound,
   RARITY_META,
   shouldUnlockDebugOnBossKill,
   shouldUnlockPlasmaAxeOnRoundClear,
+  SUCCUBUS_MAX_HP,
 } from './dlcChicle';
 import { HELL_ARENA_SECTOR, SECTORS } from './maps';
 import { DoomRaycaster, MAX_RENDER_DIST } from './raycaster';
@@ -64,12 +70,14 @@ import {
 } from './types';
 
 const MAX_PROJECTILES = 64;
-const CYBER_FAN_ENRAGED = [-0.36, -0.24, -0.12, 0, 0.12, 0.24, 0.36];
-const CYBER_FAN_NORMAL = [-0.28, -0.14, 0, 0.14, 0.28];
-const CYBER_LEAD_OFFSETS = [-0.08, 0, 0.08];
-const SUCCUBUS_FAN_NORMAL = [-0.36, -0.24, -0.12, 0, 0.12, 0.24, 0.36];
-const SUCCUBUS_FAN_ENRAGED = [-0.46, -0.34, -0.22, -0.1, 0, 0.1, 0.22, 0.34, 0.46];
-const SUCCUBUS_PINCER_OFFSETS = [-0.14, 0, 0.14];
+const CYBER_FAN_ENRAGED = [-0.38, -0.19, 0, 0.19, 0.38];
+const CYBER_FAN_NORMAL = [-0.32, -0.16, 0, 0.16, 0.32];
+const CYBER_FAN_R15 = [-0.26, 0, 0.26];
+const CYBER_LEAD_OFFSETS = [-0.1, 0, 0.1];
+const SUCCUBUS_FAN_NORMAL = [-0.4, -0.2, 0, 0.2, 0.4];
+const SUCCUBUS_FAN_ENRAGED = [-0.48, -0.32, -0.16, 0, 0.16, 0.32, 0.48];
+const SUCCUBUS_FAN_R15 = [-0.34, -0.17, 0, 0.17, 0.34];
+const SUCCUBUS_PINCER_OFFSETS = [-0.12, 0.12];
 const BARON_OFFSETS = [-0.16, 0, 0.16];
 
 export class DoomGameEngine {
@@ -304,6 +312,7 @@ export class DoomGameEngine {
       startMusicAfter?: boolean;
       bannerOverride?: string;
       dlcArena?: boolean;
+      dlcStartRound?: number;
     } = {}
   ) {
     this.cancelPendingLoad();
@@ -341,8 +350,9 @@ export class DoomGameEngine {
       this.hp = Math.min(this.maxHp, this.hp + opts.healBonus);
     }
 
+    const startRound = opts.dlcArena ? Math.max(1, Math.min(50, Math.floor(opts.dlcStartRound ?? 1))) : 1;
     const targetSector = opts.dlcArena
-      ? isClicheHellRound(1)
+      ? isClicheHellRound(startRound)
         ? HELL_ARENA_SECTOR
         : SECTORS[4]
       : SECTORS[targetIdx];
@@ -385,9 +395,9 @@ export class DoomGameEngine {
         scheduleStep(() => {
           this.loadSector(targetIdx, false, targetSector);
           if (opts.dlcArena) {
-            this.dlcRound = 1;
+            this.dlcRound = startRound;
             this.exitUnlocked = false;
-            this.spawnDlcWave(1);
+            this.spawnDlcWave(startRound);
           }
           if (opts.bannerOverride) {
             this.bannerText = opts.bannerOverride;
@@ -474,12 +484,13 @@ export class DoomGameEngine {
     });
   }
 
-  public startClicheDlc(fromGesture = true, preserveCheats = true) {
+  public startClicheDlc(fromGesture = true, preserveCheats = true, startRound = 1) {
     if (fromGesture) {
       audio.unlock();
     }
+    const clampedRound = Math.max(1, Math.min(50, Math.floor(startRound)));
     this.dlcMode = true;
-    this.dlcRound = 1;
+    this.dlcRound = clampedRound;
     this.debugMode = false;
     this.dlcMods = createDefaultDlcModifiers();
     this.boosterChoices = [];
@@ -493,6 +504,7 @@ export class DoomGameEngine {
       preserveCheats,
       startMusicAfter: fromGesture,
       dlcArena: true,
+      dlcStartRound: clampedRound,
     });
   }
 
@@ -860,12 +872,20 @@ export class DoomGameEngine {
   }
 
   private syncRenderResolution() {
-    const useHiResBoss =
-      (this.phase === 'playing' || this.phase === 'loading') &&
-      this.enemies.some(
-        (e) => e.active && !e.corpse && e.hp > 0 && (e.kind === 'succubus' || e.kind === 'helllord')
-      );
-    const targetRes = useHiResBoss ? 256 : RENDER_W;
+    let hasCampaignSuccubus = false;
+    let hasDlcHiResBoss = false;
+    if (this.phase === 'playing' || this.phase === 'loading') {
+      for (let i = 0; i < this.enemies.length; i++) {
+        const e = this.enemies[i];
+        if (!e.active || e.corpse || e.hp <= 0) continue;
+        if (e.kind === 'succubus' || e.kind === 'helllord') {
+          if (this.dlcMode) hasDlcHiResBoss = true;
+          else hasCampaignSuccubus = true;
+        }
+      }
+    }
+    // Campaign Lusty Easter Egg preserves 256x256; Cliche Survivor bosses use crisp 160x160 for ultra-smooth 60 FPS
+    const targetRes = hasCampaignSuccubus ? 256 : hasDlcHiResBoss ? 160 : RENDER_W;
     if (targetRes !== this.currentRenderRes) {
       this.currentRenderRes = targetRes;
       this.canvas.width = targetRes;
@@ -983,9 +1003,9 @@ export class DoomGameEngine {
       imp: { hp: 75, speed: 3.6, radius: 0.34 },
       pinky: { hp: 110, speed: 5.2, radius: 0.38 },
       baron: { hp: 230, speed: 2.7, radius: 0.44 },
-      cyberdemon: { hp: 2600, speed: 4.15, radius: 0.68 },
-      succubus: { hp: 3800, speed: 4.75, radius: 0.62 },
-      helllord: { hp: 9200, speed: 5.15, radius: 0.72 },
+      cyberdemon: { hp: CYBERDEMON_MAX_HP, speed: 4.15, radius: 0.68 },
+      succubus: { hp: SUCCUBUS_MAX_HP, speed: 4.75, radius: 0.62 },
+      helllord: { hp: HELLLORD_MAX_HP, speed: 4.85, radius: 0.72 },
     };
     const s = stats[kind];
     const spawnZ = getGroundElevation(this.sector.elevations, this.sector.width, this.sector.height, x, y);
@@ -1722,24 +1742,6 @@ export class DoomGameEngine {
       return true;
     }
 
-    const step = 0.2;
-    const sparkLimit = MAX_RENDER_DIST + 0.5;
-    for (let d = 0.4; d < sparkLimit; d += step) {
-      const wx = px + dx * d;
-      const wy = py + dy * d;
-      const gx = Math.floor(wx);
-      const gy = Math.floor(wy);
-      if (
-        gx < 0 ||
-        gy < 0 ||
-        gx >= this.sector.width ||
-        gy >= this.sector.height ||
-        this.sector.grid[gy * this.sector.width + gx] > 0
-      ) {
-        this.spawnBurst(wx - dx * 0.1, wy - dy * 0.1, this.moveState.z + 0.45, 3, sparkColor, 2.0);
-        break;
-      }
-    }
     return false;
   }
 
@@ -2055,35 +2057,28 @@ export class DoomGameEngine {
           e.hasAttackToken = false;
           e.state = 'recover';
           const enragedBoss = isBoss && e.hp <= e.maxHp * 0.5;
+          const cdMult = isBoss ? getClicheBossCooldownMultiplier(this.dlcMode, this.dlcRound) : 1;
           e.stateTimer =
             e.kind === 'helllord'
               ? enragedBoss
-                ? 0.16
-                : 0.22
+                ? 0.28
+                : 0.36
               : e.kind === 'succubus'
-              ? enragedBoss
-                ? 0.18
-                : 0.25
+              ? (enragedBoss ? 0.22 : 0.28) * cdMult
               : isBoss
-              ? enragedBoss
-                ? 0.25
-                : 0.35
+              ? (enragedBoss ? 0.28 : 0.36) * cdMult
               : e.kind === 'pinky'
               ? 0.45
               : 0.55;
           e.attackCooldown =
             e.kind === 'helllord'
               ? enragedBoss
-                ? 0.52
-                : 0.76
+                ? 1.05
+                : 1.35
               : e.kind === 'succubus'
-              ? enragedBoss
-                ? 0.65
-                : 0.92
+              ? (enragedBoss ? 0.85 : 1.1) * cdMult
               : isBoss
-              ? enragedBoss
-                ? 0.85
-                : 1.2
+              ? (enragedBoss ? 1.0 : 1.35) * cdMult
               : e.kind === 'baron'
               ? 1.8
               : e.kind === 'imp'
@@ -2164,6 +2159,9 @@ export class DoomGameEngine {
     const targetZ = this.moveState.z + 0.38;
     const baseAng = Math.atan2(ny, nx);
 
+    const bossDmgMult = getClicheBossDamageMultiplier(this.dlcMode, this.dlcRound);
+    const r15Lite = bossDmgMult < 1;
+
     if (e.kind === 'helllord') {
       const enraged = e.hp <= e.maxHp * 0.5;
       const pattern = e.attackPattern % 3;
@@ -2171,26 +2169,26 @@ export class DoomGameEngine {
 
       if (dist < 3.25 && Math.abs(e.z - this.moveState.z) < 1.35) {
         e.attackPattern = 1;
-        this.damagePlayer(enraged ? 34 : 28);
-        this.moveState.vx += nx * 14.5;
-        this.moveState.vy += ny * 14.5;
-        this.moveState.vz = Math.max(this.moveState.vz, 5.2);
-        this.trauma = Math.min(1, this.trauma + 0.82);
+        this.damagePlayer(Math.round((enraged ? 26 : 22) * bossDmgMult));
+        this.moveState.vx += nx * 13.0;
+        this.moveState.vy += ny * 13.0;
+        this.moveState.vz = Math.max(this.moveState.vz, 4.8);
+        this.trauma = Math.min(1, this.trauma + 0.75);
         audio.playExplosion();
-        this.spawnBurst(e.x + nx * 0.7, e.y + ny * 0.7, this.moveState.z + 0.5, 18, packRgba(255, 65, 32), 6.0);
         return;
       }
 
       if (pattern === 0 || pattern === 1) {
-        const spd = enraged ? 16.5 : 14.4;
-        const leadT = Math.min(0.5, dist / spd);
-        const leadX = this.moveState.x + this.moveState.vx * leadT * 0.68;
-        const leadY = this.moveState.y + this.moveState.vy * leadT * 0.68;
+        const spd = enraged ? 11.4 : 10.0;
+        const leadT = Math.min(0.42, dist / spd);
+        const leadX = this.moveState.x + this.moveState.vx * leadT * 0.35;
+        const leadY = this.moveState.y + this.moveState.vy * leadT * 0.35;
         const leadAng = Math.atan2(leadY - e.y, leadX - e.x);
         const vz = ((targetZ - startZ) / Math.max(1, dist)) * spd;
         const spread = enraged
-          ? [-0.36, -0.24, -0.12, 0, 0.12, 0.24, 0.36]
-          : [-0.26, -0.13, 0, 0.13, 0.26];
+          ? [-0.45, -0.3, -0.15, 0, 0.15, 0.3, 0.45]
+          : [-0.36, -0.18, 0, 0.18, 0.36];
+        const dmg = Math.round((enraged ? 14 : 12) * bossDmgMult);
         for (let oi = 0; oi < spread.length; oi++) {
           const ang = leadAng + spread[oi];
           this.spawnProjectile(
@@ -2202,13 +2200,14 @@ export class DoomGameEngine {
             Math.cos(ang) * spd,
             Math.sin(ang) * spd,
             vz,
-            enraged ? 18 : 15
+            dmg
           );
         }
       } else {
-        const spd = enraged ? 14.6 : 12.6;
-        const count = enraged ? 16 : 12;
+        const spd = enraged ? 10.6 : 9.4;
+        const count = enraged ? 10 : 8;
         const vzRing = ((targetZ - startZ) / Math.max(1, dist)) * spd * 0.65;
+        const ringDmg = Math.round(12 * bossDmgMult);
         for (let k = 0; k < count; k++) {
           const ang = baseAng + (k * Math.PI * 2) / count;
           this.spawnProjectile(
@@ -2220,29 +2219,26 @@ export class DoomGameEngine {
             Math.cos(ang) * spd,
             Math.sin(ang) * spd,
             vzRing,
-            16
+            ringDmg
           );
         }
-        const rSpd = enraged ? 15.2 : 13.4;
+        const rSpd = enraged ? 11.2 : 9.8;
         const rVz = ((targetZ - startZ) / Math.max(1, dist)) * rSpd;
-        for (const offset of [-0.09, 0.09]) {
-          const rAng = baseAng + offset;
-          this.spawnProjectile(
-            false,
-            'rocket',
-            e.x + nx * 0.72,
-            e.y + ny * 0.72,
-            startZ,
-            Math.cos(rAng) * rSpd,
-            Math.sin(rAng) * rSpd,
-            rVz,
-            enraged ? 18 : 15
-          );
-        }
-        e.vx = -ny * e.strafeDir * 8.5;
-        e.vy = nx * e.strafeDir * 8.5;
+        this.spawnProjectile(
+          false,
+          'rocket',
+          e.x + nx * 0.72,
+          e.y + ny * 0.72,
+          startZ,
+          Math.cos(baseAng) * rSpd,
+          Math.sin(baseAng) * rSpd,
+          rVz,
+          Math.round((enraged ? 15 : 13) * bossDmgMult)
+        );
+        e.vx = -ny * e.strafeDir * 7.5;
+        e.vy = nx * e.strafeDir * 7.5;
       }
-      this.trauma = Math.min(1, this.trauma + 0.34);
+      this.trauma = Math.min(1, this.trauma + 0.3);
       audio.playShot(2, true);
       return;
     }
@@ -2250,7 +2246,7 @@ export class DoomGameEngine {
     if (e.kind === 'succubus') {
       // Close-range crimson whip lash if player gets too close
       if (dist < 2.65 && Math.abs(e.z - this.moveState.z) < 1.1) {
-        this.damagePlayer(22);
+        this.damagePlayer(Math.max(1, Math.round(22 * bossDmgMult)));
         this.moveState.vx += nx * 13.0;
         this.moveState.vy += ny * 13.0;
         this.moveState.vz = Math.max(this.moveState.vz, 4.6);
@@ -2264,10 +2260,15 @@ export class DoomGameEngine {
       e.strafeDir *= -1;
 
       if (pattern === 0) {
-        // Wide multi-orb crimson fan
-        const spd = enraged ? 15.2 : 13.4;
+        // Wide multi-orb crimson fan with dodgeable speed & spacing
+        const spd = enraged ? 11.2 : 9.8;
         const vz = ((targetZ - startZ) / Math.max(1, dist)) * spd;
-        const offsets = enraged ? SUCCUBUS_FAN_ENRAGED : SUCCUBUS_FAN_NORMAL;
+        const offsets = r15Lite
+          ? SUCCUBUS_FAN_R15
+          : enraged
+          ? SUCCUBUS_FAN_ENRAGED
+          : SUCCUBUS_FAN_NORMAL;
+        const dmg = Math.max(1, Math.round((enraged ? 17 : 15) * bossDmgMult));
         for (let oi = 0; oi < offsets.length; oi++) {
           const ang = baseAng + offsets[oi];
           this.spawnProjectile(
@@ -2279,17 +2280,18 @@ export class DoomGameEngine {
             Math.cos(ang) * spd,
             Math.sin(ang) * spd,
             vz,
-            enraged ? 17 : 15
+            dmg
           );
         }
       } else if (pattern === 1) {
-        // Dual flanking pincer streams with predictive lead
-        const spd = enraged ? 16.0 : 14.2;
-        const leadT = Math.min(0.55, dist / spd);
-        const leadX = this.moveState.x + this.moveState.vx * leadT * 0.75;
-        const leadY = this.moveState.y + this.moveState.vy * leadT * 0.75;
+        // Dual flanking pincer streams with gentler predictive lead
+        const spd = enraged ? 11.6 : 10.2;
+        const leadT = Math.min(0.45, dist / spd);
+        const leadX = this.moveState.x + this.moveState.vx * leadT * 0.35;
+        const leadY = this.moveState.y + this.moveState.vy * leadT * 0.35;
         const perpX = -ny * 0.65;
         const perpY = nx * 0.65;
+        const dmg = Math.max(1, Math.round((enraged ? 16 : 14) * bossDmgMult));
         for (const side of [-1, 1]) {
           const ox = e.x + nx * 0.5 + perpX * side;
           const oy = e.y + ny * 0.5 + perpY * side;
@@ -2306,15 +2308,16 @@ export class DoomGameEngine {
               Math.cos(ang) * spd,
               Math.sin(ang) * spd,
               vz,
-              enraged ? 16 : 14
+              dmg
             );
           }
         }
       } else {
         // Radial orb ring + blink-step burst
-        const spd = enraged ? 14.0 : 12.2;
-        const count = enraged ? 10 : 8;
+        const spd = enraged ? 10.8 : 9.4;
+        const count = r15Lite ? 6 : enraged ? 8 : 6;
         const vz = ((targetZ - startZ) / Math.max(1, dist)) * spd * 0.6;
+        const dmg = Math.max(1, Math.round(15 * bossDmgMult));
         for (let k = 0; k < count; k++) {
           const ang = baseAng + (k * Math.PI * 2) / count;
           this.spawnProjectile(
@@ -2326,7 +2329,7 @@ export class DoomGameEngine {
             Math.cos(ang) * spd,
             Math.sin(ang) * spd,
             vz,
-            15
+            dmg
           );
         }
         e.vx = -ny * e.strafeDir * 8.0;
@@ -2338,15 +2341,14 @@ export class DoomGameEngine {
     }
 
     if (e.kind === 'cyberdemon') {
-      // Brutal close-range seismic stomp if player gets within hug range
+      // Close-range seismic stomp if player gets within hug range
       if (dist < 2.65 && Math.abs(e.z - this.moveState.z) < 1.1) {
-        this.damagePlayer(24);
+        this.damagePlayer(Math.max(1, Math.round(24 * bossDmgMult)));
         this.moveState.vx += nx * 12.5;
         this.moveState.vy += ny * 12.5;
         this.moveState.vz = Math.max(this.moveState.vz, 4.8);
         this.trauma = Math.min(1, this.trauma + 0.8);
         audio.playExplosion();
-        this.spawnBurst(e.x, e.y, e.z + 0.3, 22, packRgba(255, 130, 40), 6.2);
         return;
       }
 
@@ -2354,9 +2356,14 @@ export class DoomGameEngine {
       const fanMode = (e.animPhase | 0) % 2 === 0;
       e.strafeDir *= -1;
       if (fanMode) {
-        const spd = enraged ? 13.0 : 11.6;
+        const spd = enraged ? 10.4 : 9.2;
         const vz = ((targetZ - startZ) / Math.max(1, dist)) * spd;
-        const offsets = enraged ? CYBER_FAN_ENRAGED : CYBER_FAN_NORMAL;
+        const offsets = r15Lite
+          ? CYBER_FAN_R15
+          : enraged
+          ? CYBER_FAN_ENRAGED
+          : CYBER_FAN_NORMAL;
+        const dmg = Math.max(1, Math.round((enraged ? 16 : 14) * bossDmgMult));
         for (let oi = 0; oi < offsets.length; oi++) {
           const ang = baseAng + offsets[oi];
           this.spawnProjectile(
@@ -2368,17 +2375,18 @@ export class DoomGameEngine {
             Math.cos(ang) * spd,
             Math.sin(ang) * spd,
             vz,
-            enraged ? 16 : 14
+            dmg
           );
         }
       } else {
-        // Predictive lead-aimed high-velocity triple rocket salvo
-        const spd = enraged ? 14.2 : 12.6;
-        const leadT = Math.min(0.55, dist / spd);
-        const leadX = this.moveState.x + this.moveState.vx * leadT * 0.7;
-        const leadY = this.moveState.y + this.moveState.vy * leadT * 0.7;
+        // Softened lead-aimed triple rocket salvo
+        const spd = enraged ? 11.0 : 9.8;
+        const leadT = Math.min(0.45, dist / spd);
+        const leadX = this.moveState.x + this.moveState.vx * leadT * 0.35;
+        const leadY = this.moveState.y + this.moveState.vy * leadT * 0.35;
         const leadAng = Math.atan2(leadY - e.y, leadX - e.x);
         const vz = ((targetZ - startZ) / Math.max(1, dist)) * spd;
+        const dmg = Math.max(1, Math.round((enraged ? 17 : 15) * bossDmgMult));
         for (let oi = 0; oi < CYBER_LEAD_OFFSETS.length; oi++) {
           const ang = leadAng + CYBER_LEAD_OFFSETS[oi];
           this.spawnProjectile(
@@ -2390,7 +2398,7 @@ export class DoomGameEngine {
             Math.cos(ang) * spd,
             Math.sin(ang) * spd,
             vz,
-            enraged ? 17 : 15
+            dmg
           );
         }
       }
@@ -2515,7 +2523,8 @@ export class DoomGameEngine {
           const splashDist = Math.hypot(hitX - this.moveState.x, hitY - this.moveState.y);
           const splashZ = Math.abs(hitZ - (this.moveState.z + 0.4));
           if (splashDist < 1.6 && splashZ < 1.05) {
-            this.damagePlayer(Math.round(10 * (1 - splashDist / 1.6)));
+            const splashDmgMult = p.fromPlayer ? 1 : getClicheBossDamageMultiplier(this.dlcMode, this.dlcRound);
+            this.damagePlayer(Math.max(1, Math.round(10 * (1 - splashDist / 1.6) * splashDmgMult)));
           }
         }
         continue;
@@ -2837,7 +2846,11 @@ export class DoomGameEngine {
   }
 
   private emitHud(force = true) {
-    const boss = this.bossEnemy && this.bossEnemy.active && !this.bossEnemy.corpse ? this.bossEnemy : null;
+    const bosses = extractBossHudList(this.enemies);
+    const boss =
+      bosses.length > 0
+        ? bosses[0]
+        : null;
     const hp = Math.round(this.hp);
     const armor = Math.round(this.armor);
     const dashCd = 1.1 * this.dlcMods.dashCooldownMult;
@@ -2846,9 +2859,13 @@ export class DoomGameEngine {
     const dashCharge = Math.max(0, Math.min(maxDash, 1 - this.moveState.dashCooldown / dashCd));
     const dashPct = Math.round(dashCharge * 100);
     const elevation = Math.round(this.moveState.z * 10);
-    const bossHp = boss ? Math.round(boss.hp) : 0;
-    const bossShieldHp = boss ? Math.round(boss.shieldHp) : 0;
-    const bossShieldTimer = boss ? Math.round(boss.shieldTimer * 10) / 10 : 0;
+    const bossHp = boss ? boss.hp : 0;
+    const bossShieldHp = boss ? boss.shieldHp : 0;
+    const bossShieldTimer = boss ? boss.shieldTimer : 0;
+    const bossSummaryKey =
+      bosses.length > 0
+        ? bosses.map((b) => `${b.id}:${b.hp}:${b.shieldHp}:${b.shieldTimer}`).join(',')
+        : '';
     let dlcEnemiesLeft = 0;
     if (this.dlcMode) {
       for (let i = 0; i < this.enemies.length; i++) {
@@ -2858,7 +2875,7 @@ export class DoomGameEngine {
     }
 
     if (!force && this.phase === 'playing') {
-      const hudKey = `${hp}|${armor}|${dashPct}|${maxDashPct}|${elevation}|${this.weapon}|${this.ammo.bullets}|${this.ammo.shells}|${this.ammo.cells}|${this.sectorIdx}|${this.faceMood}|${this.currentFps}|${this.mutedFlag()}|${this.showAutomap ? 1 : 0}|${this.bannerText}|${bossHp}|${bossShieldHp}|${bossShieldTimer}|${this.lustyMode ? 1 : 0}|${this.showCheatList ? 1 : 0}|${this.debugMode ? 1 : 0}|${this.aimLocked ? 1 : 0}|${this.pointerLocked ? 1 : 0}|${this.dlcMode ? 1 : 0}|${this.dlcRound}|${dlcEnemiesLeft}|${this.dlcMods.plasmaAxe ? 1 : 0}`;
+      const hudKey = `${hp}|${armor}|${dashPct}|${maxDashPct}|${elevation}|${this.weapon}|${this.ammo.bullets}|${this.ammo.shells}|${this.ammo.cells}|${this.sectorIdx}|${this.faceMood}|${this.currentFps}|${this.mutedFlag()}|${this.showAutomap ? 1 : 0}|${this.bannerText}|${bossSummaryKey}|${this.lustyMode ? 1 : 0}|${this.showCheatList ? 1 : 0}|${this.debugMode ? 1 : 0}|${this.aimLocked ? 1 : 0}|${this.pointerLocked ? 1 : 0}|${this.dlcMode ? 1 : 0}|${this.dlcRound}|${dlcEnemiesLeft}|${this.dlcMods.plasmaAxe ? 1 : 0}`;
       if (hudKey === this.lastHudKey) return;
       this.lastHudKey = hudKey;
     } else {
@@ -2895,18 +2912,13 @@ export class DoomGameEngine {
       showAutomap: this.showAutomap,
       bannerText: this.bannerText,
       pointerLocked: this.pointerLocked,
-      bossName: boss
-        ? boss.kind === 'helllord'
-          ? 'SEÑOR DEL INFIERNO · JEFE FINAL'
-          : boss.kind === 'succubus'
-          ? 'SÚCUBO REINA · SEÑORA DEL ABISMO'
-          : 'CYBERDEMON · TITÁN DEL ABISMO'
-        : '',
+      bossName: boss ? boss.name : '',
       bossHp,
       bossMaxHp: boss ? boss.maxHp : 0,
       bossShieldHp,
       bossShieldMaxHp: boss ? boss.shieldMaxHp : 0,
       bossShieldTimer,
+      bosses,
       lustyMode: this.lustyMode,
       showCheatList: this.showCheatList,
       debugMode: this.debugMode,

@@ -36,6 +36,7 @@ const INITIAL_HUD: HudSnapshot = {
   bossShieldHp: 0,
   bossShieldMaxHp: 0,
   bossShieldTimer: 0,
+  bosses: [],
   lustyMode: false,
   showCheatList: false,
   debugMode: false,
@@ -68,7 +69,9 @@ export default function App() {
     const params = new URLSearchParams(window.location.search);
     const dlcParam = params.get('dlc');
     if (dlcParam === 'cliche' || dlcParam === 'chicle') {
-      engine.startClicheDlc(false);
+      const reqRound = Number(params.get('round') || '1');
+      const startRound = Number.isFinite(reqRound) ? Math.max(1, Math.min(50, Math.floor(reqRound))) : 1;
+      engine.startClicheDlc(false, true, startRound);
     } else if (params.get('autostart') === '1') {
       const reqSector = Number(params.get('sector') || '1') - 1;
       const startIdx = Number.isFinite(reqSector) ? Math.max(0, Math.min(4, reqSector)) : 0;

@@ -36,16 +36,22 @@ import {
   CLICHE_PENTAGRAMS,
   collectBoosterAmmoGain,
   createDefaultDlcModifiers,
+  CYBERDEMON_MAX_HP,
   DASH_IFRAME_DURATION,
   DASH_IFRAME_GUARD_COOLDOWN,
+  extractBossHudList,
   generateBoosterChoices,
   getClicheBoosterChoiceCount,
+  getClicheBossCooldownMultiplier,
+  getClicheBossDamageMultiplier,
+  HELLLORD_MAX_HP,
   isClicheBoosterRound,
   isClicheBossRound,
   isClicheHellRound,
   RARITY_META,
   shouldUnlockDebugOnBossKill,
   shouldUnlockPlasmaAxeOnRoundClear,
+  SUCCUBUS_MAX_HP,
 } from './dlcChicle';
 import { HELL_ARENA_SECTOR, SECTORS } from './maps';
 import { Enemy, EnemyKind, HALF_FOV } from './types';
@@ -999,9 +1005,9 @@ test('Helllord Round 20 Final Boss Hive AI winds up close-range claw attack and 
     kind: 'helllord',
     x: 5.5,
     y: 5.5,
-    hp: 9200,
-    maxHp: 9200,
-    speed: 5.15,
+    hp: HELLLORD_MAX_HP,
+    maxHp: HELLLORD_MAX_HP,
+    speed: 4.85,
     radius: 0.72,
     attackCooldown: 0,
   });
@@ -1015,15 +1021,75 @@ test('Helllord Round 20 Final Boss Hive AI winds up close-range claw attack and 
     kind: 'helllord',
     x: 3.5,
     y: 5.5,
-    hp: 9200,
-    maxHp: 9200,
-    speed: 5.15,
+    hp: HELLLORD_MAX_HP,
+    maxHp: HELLLORD_MAX_HP,
+    speed: 4.85,
     radius: 0.72,
     attackCooldown: 0,
   });
   stepSharedHiveBrain([helllordFar], 12.5, 5.5, 0, grid, w, h, 0, 0, 3);
   assert.equal(helllordFar.state, 'windup');
   assert.ok(helllordFar.attackPattern === 0 || helllordFar.attackPattern === 2, 'Ranged Helllord winds up fireball or infernal storm');
+});
+
+test('Cliche Boss rounds 5/10/15/20 spawn zero normal escorts, R15 nerfs damage by 60% and fire rate, R20 nerfs Helllord HP, and R15 shows dual boss HUD bars', () => {
+  const w5 = buildClicheWave(5).spawns;
+  assert.deepEqual(w5.map((s) => s.kind), ['cyberdemon'], 'Round 5 spawns ONLY Cyberdemon');
+
+  const w10 = buildClicheWave(10).spawns;
+  assert.deepEqual(w10.map((s) => s.kind), ['succubus'], 'Round 10 spawns ONLY Succubus');
+
+  const w15 = buildClicheWave(15).spawns;
+  assert.deepEqual(
+    w15.map((s) => s.kind).sort(),
+    ['cyberdemon', 'succubus'],
+    'Round 15 spawns ONLY Cyberdemon and Succubus with zero normal enemies'
+  );
+
+  const w20 = buildClicheWave(20).spawns;
+  assert.deepEqual(w20.map((s) => s.kind), ['helllord'], 'Round 20 spawns ONLY Helllord');
+
+  assert.equal(HELLLORD_MAX_HP, 4200, 'Helllord final boss HP should be nerfed to 4200');
+  assert.equal(getClicheBossDamageMultiplier(true, 15), 0.4, 'Round 15 bosses deal 60% less damage (0.4x)');
+  assert.equal(getClicheBossCooldownMultiplier(true, 15), 1.9, 'Round 15 bosses shoot less frequently (1.9x cooldown)');
+  assert.equal(getClicheBossDamageMultiplier(true, 5), 1);
+  assert.equal(getClicheBossDamageMultiplier(true, 10), 1);
+  assert.equal(getClicheBossDamageMultiplier(true, 20), 1);
+
+  const dualBosses = [
+    makeEnemy({
+      id: 901,
+      kind: 'cyberdemon',
+      x: 10,
+      y: 10,
+      hp: CYBERDEMON_MAX_HP,
+      maxHp: CYBERDEMON_MAX_HP,
+    }),
+    makeEnemy({
+      id: 902,
+      kind: 'succubus',
+      x: 12,
+      y: 10,
+      hp: SUCCUBUS_MAX_HP,
+      maxHp: SUCCUBUS_MAX_HP,
+      shieldHp: 500,
+      shieldMaxHp: 900,
+      shieldTimer: 4.2,
+    }),
+    makeEnemy({
+      id: 903,
+      kind: 'trooper',
+      x: 14,
+      y: 10,
+      hp: 50,
+      maxHp: 50,
+    }),
+  ];
+  const hudList = extractBossHudList(dualBosses);
+  assert.equal(hudList.length, 2, 'Round 15 HUD must expose both Cyberdemon and Succubus boss bars');
+  assert.equal(hudList[0].kind, 'cyberdemon');
+  assert.equal(hudList[1].kind, 'succubus');
+  assert.equal(hudList[1].shieldHp, 500);
 });
 
 

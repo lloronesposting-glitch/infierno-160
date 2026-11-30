@@ -57,7 +57,12 @@ export class DoomRaycaster {
   private topEnemies: Array<Enemy | null> = [null, null, null, null];
   private topEnemyScores = new Float32Array(MAX_ONSCREEN_ENEMIES);
   private roofTierCache = new WeakMap<number[], Uint8Array>();
-  private pentagramMask = new Int8Array(0);
+  private hasCeilingsCache = new WeakMap<number[], boolean>();
+  private pentagramMaskCache = new WeakMap<ReadonlyArray<{ x: number; y: number }>, { key: string; mask: Int8Array<ArrayBuffer> }>();
+  private pentagramMask: Int8Array<ArrayBuffer> = new Int8Array(0);
+  private fogLut = new Float32Array(512);
+  private cachedHellFloorRef: Uint32Array | null = null;
+  private hellFloorGlowMask = new Uint8Array(FLOOR_SIZE * FLOOR_SIZE);
 
   // Pre-allocated per-column deferred awning fascia stack (zero GC)
   private fasciaStartArr = new Int16Array(MAX_COL_FASCIAS);
@@ -88,6 +93,10 @@ export class DoomRaycaster {
       });
     }
     this.initResolutionLuts();
+    for (let i = 0; i < 512; i++) {
+      const d = i / 32;
+      this.fogLut[i] = d > 9 ? Math.max(0.24, 1 - (d - 9) * 0.145) : 1;
+    }
     for (let i = 0; i < SKY_TEX_W; i++) {
       const a = (i / SKY_TEX_W) * Math.PI * 2;
       this.skyHills[i] = Math.round(
@@ -197,10 +206,12 @@ export class DoomRaycaster {
     let cached = this.roofTierCache.get(ceilings);
     if (cached && cached.length === mapW * mapH) return cached;
     cached = new Uint8Array(mapW * mapH);
+    let anyCeiling = false;
     for (let y = 0; y < mapH; y++) {
       for (let x = 0; x < mapW; x++) {
         const idx = y * mapW + x;
         if (ceilings[idx] <= 0) continue;
+        anyCeiling = true;
         const inner =
           x > 0 &&
           x < mapW - 1 &&
@@ -218,7 +229,49 @@ export class DoomRaycaster {
       }
     }
     this.roofTierCache.set(ceilings, cached);
+    this.hasCeilingsCache.set(ceilings, anyCeiling);
     return cached;
+  }
+
+  private getHellGlowMask(hellFloorTex: Uint32Array): Uint8Array {
+    if (this.cachedHellFloorRef !== hellFloorTex) {
+      this.cachedHellFloorRef = hellFloorTex;
+      const mask = this.hellFloorGlowMask;
+      for (let i = 0; i < hellFloorTex.length; i++) {
+        const col = hellFloorTex[i];
+        mask[i] = (col & 255) > 190 && ((col >> 8) & 255) < 155 ? 1 : 0;
+      }
+    }
+    return this.hellFloorGlowMask;
+  }
+
+  private getPentagramMask(
+    pentagrams: ReadonlyArray<{ x: number; y: number }>,
+    mapW: number,
+    mapH: number
+  ): Int8Array<ArrayBuffer> {
+    const totalCells = mapW * mapH;
+    const key = `${mapW}x${mapH}`;
+    const entry = this.pentagramMaskCache.get(pentagrams);
+    if (entry && entry.key === key && entry.mask.length === totalCells) {
+      return entry.mask;
+    }
+    const mask = new Int8Array(totalCells);
+    mask.fill(-1);
+    for (let pi = 0; pi < pentagrams.length; pi++) {
+      const px0 = Math.max(0, Math.floor(pentagrams[pi].x - 1.0));
+      const px1 = Math.min(mapW - 1, Math.floor(pentagrams[pi].x + 1.0));
+      const py0 = Math.max(0, Math.floor(pentagrams[pi].y - 1.0));
+      const py1 = Math.min(mapH - 1, Math.floor(pentagrams[pi].y + 1.0));
+      for (let ty = py0; ty <= py1; ty++) {
+        const rowOff = ty * mapW;
+        for (let tx = px0; tx <= px1; tx++) {
+          mask[rowOff + tx] = pi;
+        }
+      }
+    }
+    this.pentagramMaskCache.set(pentagrams, { key, mask });
+    return mask;
   }
 
   public renderFrame(
@@ -270,29 +323,17 @@ export class DoomRaycaster {
     const depthBuf = this.depthBuf;
     const wallDepth = this.wallDepth;
     const invDyLut = this.invDyLut;
+    const fogLut = this.fogLut;
     const roofTiers = this.getRoofTiers(ceilings, grid, mapW, mapH);
+    const hasCeilings = this.hasCeilingsCache.get(ceilings) ?? true;
     const isHellArena = floorTexId === 3;
+    const hellFloorTex = assets.hellFloor;
+    const hellGlowMask = isHellArena ? this.getHellGlowMask(hellFloorTex) : null;
     this.ensureSkyPanorama(ceilingTint, isHellArena);
     const skyPanorama = this.skyPanorama;
     const pentagramActive = pentagrams.length > 0;
     if (pentagramActive) {
-      const totalCells = mapW * mapH;
-      if (this.pentagramMask.length < totalCells) {
-        this.pentagramMask = new Int8Array(totalCells);
-      }
-      this.pentagramMask.fill(-1, 0, totalCells);
-      for (let pi = 0; pi < pentagrams.length; pi++) {
-        const px0 = Math.max(0, Math.floor(pentagrams[pi].x - 1.0));
-        const px1 = Math.min(mapW - 1, Math.floor(pentagrams[pi].x + 1.0));
-        const py0 = Math.max(0, Math.floor(pentagrams[pi].y - 1.0));
-        const py1 = Math.min(mapH - 1, Math.floor(pentagrams[pi].y + 1.0));
-        for (let ty = py0; ty <= py1; ty++) {
-          const rowOff = ty * mapW;
-          for (let tx = px0; tx <= px1; tx++) {
-            this.pentagramMask[rowOff + tx] = pi;
-          }
-        }
-      }
+      this.pentagramMask = this.getPentagramMask(pentagrams, mapW, mapH);
     }
 
     const dirX = Math.cos(camAngle);
@@ -328,7 +369,6 @@ export class DoomRaycaster {
         : floorTexId === 0
         ? packRgba(74, 52, 46)
         : packRgba(126, 132, 144);
-    const hellFloorTex = assets.hellFloor;
     const labFloorBaseCol = packRgba(60, 64, 72);
     const awningUnderTex = assets.awningUnder;
     const awningRoofTex = assets.awningRoof;
@@ -429,45 +469,76 @@ export class DoomRaycaster {
             const pgIdx = pentagramActive && curCellIdx >= 0 ? this.pentagramMask[curCellIdx] : -1;
             const pgCenter = pgIdx >= 0 ? pentagrams[pgIdx] : null;
             let idx = spanStart * rw + x;
-            for (let y = spanStart; y <= spanEnd; y++) {
-              const rowDist = dz * invDyLut[y - horizon];
-              if (rowDist < depthBuf[idx]) {
-                const fog = rowDist > 9 ? Math.max(0.24, 1 - (rowDist - 9) * 0.145) : 1;
-                const light = Math.max(0.22, Math.min(1.0, 0.92 + elevBoost - rowDist * 0.05)) * fog;
-                let sampleCol = baseCol;
-                let sampleLight = light;
-                if (pgCenter !== null) {
+            const pMask = this.pentagramMask;
+            if (isHellArena && curCeilH === 0 && pgCenter === null && leFast && hellGlowMask !== null) {
+              // Dedicated ultra-fast volcanic magma floor path for Round 20 Hell Arena
+              const baseGlowQ = 243;
+              const lightBase = 0.92 + elevBoost;
+              for (let y = spanStart; y <= spanEnd; y++) {
+                const rowDist = dz * invDyLut[y - horizon];
+                if (rowDist < depthBuf[idx]) {
+                  const fogIdx = (rowDist * 32) | 0;
+                  const fog = fogIdx < 512 ? fogLut[fogIdx] : 0.24;
+                  let rawL = lightBase - rowDist * 0.05;
+                  if (rawL < 0.22) rawL = 0.22;
+                  else if (rawL > 1.0) rawL = 1.0;
+                  let q = ((rawL * fog) * 256) | 0;
                   const fx = camX + rayDirX * rowDist;
                   const fy = camY + rayDirY * rowDist;
-                  const pu = ((fx - pgCenter.x + 1.0) * 16) | 0;
-                  const pv = ((fy - pgCenter.y + 1.0) * 16) | 0;
-                  if (pu >= 0 && pu < FLOOR_SIZE && pv >= 0 && pv < FLOOR_SIZE) {
-                    sampleCol = pentagramTex[(pv << 5) + pu];
-                    sampleLight = Math.min(1.25, light * pentagramPulse);
-                  }
-                } else if (isHellArena && curCeilH === 0) {
-                  const fx = camX + rayDirX * rowDist;
-                  const fy = camY + rayDirY * rowDist;
-                  const hu = ((fx * FLOOR_SIZE) | 0) & (FLOOR_SIZE - 1);
-                  const hv = ((fy * FLOOR_SIZE) | 0) & (FLOOR_SIZE - 1);
-                  sampleCol = hellFloorTex[(hv << 5) + hu];
-                  if ((sampleCol & 255) > 190 && ((sampleCol >> 8) & 255) < 155) {
-                    sampleLight = Math.max(light, 0.95);
-                  }
-                }
-                if (leFast && sampleLight <= 1.0) {
-                  const q = (sampleLight * 256) | 0;
+                  const texIdx = ((((fy * FLOOR_SIZE) | 0) & 31) << 5) + (((fx * FLOOR_SIZE) | 0) & 31);
+                  const sampleCol = hellFloorTex[texIdx];
+                  if (hellGlowMask[texIdx] && q < baseGlowQ) q = baseGlowQ;
                   pxBuf[idx] =
                     0xff000000 |
                     (((((sampleCol >> 16) & 255) * q) >> 8) << 16) |
                     (((((sampleCol >> 8) & 255) * q) >> 8) << 8) |
                     (((sampleCol & 255) * q) >> 8);
-                } else {
-                  pxBuf[idx] = shadeColor(sampleCol, sampleLight);
+                  depthBuf[idx] = rowDist;
                 }
-                depthBuf[idx] = rowDist;
+                idx += rw;
               }
-              idx += rw;
+            } else {
+              void pMask;
+              for (let y = spanStart; y <= spanEnd; y++) {
+                const rowDist = dz * invDyLut[y - horizon];
+                if (rowDist < depthBuf[idx]) {
+                  const fogIdx = (rowDist * 32) | 0;
+                  const fog = fogIdx < 512 ? fogLut[fogIdx] : 0.24;
+                  const light = Math.max(0.22, Math.min(1.0, 0.92 + elevBoost - rowDist * 0.05)) * fog;
+                  let sampleCol = baseCol;
+                  let sampleLight = light;
+                  if (pgCenter !== null) {
+                    const fx = camX + rayDirX * rowDist;
+                    const fy = camY + rayDirY * rowDist;
+                    const pu = ((fx - pgCenter.x + 1.0) * 16) | 0;
+                    const pv = ((fy - pgCenter.y + 1.0) * 16) | 0;
+                    if (pu >= 0 && pu < FLOOR_SIZE && pv >= 0 && pv < FLOOR_SIZE) {
+                      sampleCol = pentagramTex[(pv << 5) + pu];
+                      sampleLight = Math.min(1.25, light * pentagramPulse);
+                    }
+                  } else if (isHellArena && curCeilH === 0) {
+                    const fx = camX + rayDirX * rowDist;
+                    const fy = camY + rayDirY * rowDist;
+                    const texIdx = ((((fy * FLOOR_SIZE) | 0) & 31) << 5) + (((fx * FLOOR_SIZE) | 0) & 31);
+                    sampleCol = hellFloorTex[texIdx];
+                    if (hellGlowMask && hellGlowMask[texIdx]) {
+                      sampleLight = Math.max(light, 0.95);
+                    }
+                  }
+                  if (leFast && sampleLight <= 1.0) {
+                    const q = (sampleLight * 256) | 0;
+                    pxBuf[idx] =
+                      0xff000000 |
+                      (((((sampleCol >> 16) & 255) * q) >> 8) << 16) |
+                      (((((sampleCol >> 8) & 255) * q) >> 8) << 8) |
+                      (((sampleCol & 255) * q) >> 8);
+                  } else {
+                    pxBuf[idx] = shadeColor(sampleCol, sampleLight);
+                  }
+                  depthBuf[idx] = rowDist;
+                }
+                idx += rw;
+              }
             }
             if (spanEnd >= yBottom - 1) {
               const newBot = spanStart - 1;
@@ -499,7 +570,8 @@ export class DoomRaycaster {
                 const fy = camY + rayDirY * rowDist;
                 const tx = ((fx * TEX_SIZE) | 0) & (TEX_SIZE - 1);
                 const ty = ((fy * TEX_SIZE) | 0) & (TEX_SIZE - 1);
-                const fog = rowDist > 9 ? Math.max(0.24, 1 - (rowDist - 9) * 0.145) : 1;
+                const fogIdx = (rowDist * 32) | 0;
+                const fog = fogIdx < 512 ? fogLut[fogIdx] : 0.24;
                 const light = Math.max(0.28, Math.min(1.0, 0.9 - rowDist * 0.036)) * fog;
                 const c = capTex[(ty << 6) + tx];
                 if (leFast) {
@@ -523,89 +595,90 @@ export class DoomRaycaster {
           }
         }
 
-        // Exterior Stepped Awning Canopy Top (techo de toldo)
-        const curRoofTopH = curCeilH > 0 ? curCeilH + (curRoofTier === 2 ? 0.68 : 0.36) : 0;
-        if (curWallType === 0 && curCeilH > 0 && curDist < MAX_RENDER_DIST && eyeZ > curRoofTopH && yTop <= yBottom) {
-          const dz = (eyeZ - curRoofTopH) * rh;
-          const rNear = horizon + dz / curDist;
-          const rFar = horizon + dz / clampedNextDist;
-          const rawStart = Math.ceil(rFar);
-          const rawEnd = Math.floor(rNear);
-          const straddlesHorizon = rawStart > rawEnd && rNear >= horizon && rFar < horizon + 1;
-          const spanStart = straddlesHorizon ? Math.max(yTop, horizon) : Math.max(yTop, horizon + 1, rawStart);
-          const spanEnd = straddlesHorizon ? Math.min(yBottom, horizon) : Math.min(yBottom, rawEnd);
-          if (spanStart <= spanEnd) {
-            const tierShade = curRoofTier === 2 ? 1.0 : 0.9;
-            let idx = spanStart * rw + x;
-            for (let y = spanStart; y <= spanEnd; y++) {
-              const rowDist = y === horizon ? (curDist + clampedNextDist) * 0.5 : dz * invDyLut[y - horizon];
-              if (rowDist < depthBuf[idx]) {
-                const fx = camX + rayDirX * rowDist;
-                const fy = camY + rayDirY * rowDist;
-                const tx = ((fx * FLOOR_SIZE) | 0) & (FLOOR_SIZE - 1);
-                const ty = ((fy * FLOOR_SIZE) | 0) & (FLOOR_SIZE - 1);
-                const fog = rowDist > 9 ? Math.max(0.24, 1 - (rowDist - 9) * 0.145) : 1;
-                const light = Math.max(0.32, Math.min(1.0, (0.98 - rowDist * 0.036) * tierShade)) * fog;
-                const c = awningRoofTex[(ty << 5) + tx];
-                if (leFast) {
-                  const q = (light * 256) | 0;
-                  pxBuf[idx] =
-                    0xff000000 |
-                    (((((c >> 16) & 255) * q) >> 8) << 16) |
-                    (((((c >> 8) & 255) * q) >> 8) << 8) |
-                    (((c & 255) * q) >> 8);
-                } else {
-                  pxBuf[idx] = shadeColor(c, light);
+        // Skip ceiling canopy & soffit passes completely on open arenas (e.g. Round 20 Hell Arena)
+        let curRoofTopH = 0;
+        if (hasCeilings && curWallType === 0 && curCeilH > 0 && curDist < MAX_RENDER_DIST && yTop <= yBottom) {
+          curRoofTopH = curCeilH + (curRoofTier === 2 ? 0.68 : 0.36);
+          if (eyeZ > curRoofTopH) {
+            const dz = (eyeZ - curRoofTopH) * rh;
+            const rNear = horizon + dz / curDist;
+            const rFar = horizon + dz / clampedNextDist;
+            const rawStart = Math.ceil(rFar);
+            const rawEnd = Math.floor(rNear);
+            const straddlesHorizon = rawStart > rawEnd && rNear >= horizon && rFar < horizon + 1;
+            const spanStart = straddlesHorizon ? Math.max(yTop, horizon) : Math.max(yTop, horizon + 1, rawStart);
+            const spanEnd = straddlesHorizon ? Math.min(yBottom, horizon) : Math.min(yBottom, rawEnd);
+            if (spanStart <= spanEnd) {
+              const tierShade = curRoofTier === 2 ? 1.0 : 0.9;
+              let idx = spanStart * rw + x;
+              for (let y = spanStart; y <= spanEnd; y++) {
+                const rowDist = y === horizon ? (curDist + clampedNextDist) * 0.5 : dz * invDyLut[y - horizon];
+                if (rowDist < depthBuf[idx]) {
+                  const fx = camX + rayDirX * rowDist;
+                  const fy = camY + rayDirY * rowDist;
+                  const tx = ((fx * FLOOR_SIZE) | 0) & (FLOOR_SIZE - 1);
+                  const ty = ((fy * FLOOR_SIZE) | 0) & (FLOOR_SIZE - 1);
+                  const fogIdx = (rowDist * 32) | 0;
+                  const fog = fogIdx < 512 ? fogLut[fogIdx] : 0.24;
+                  const light = Math.max(0.32, Math.min(1.0, (0.98 - rowDist * 0.036) * tierShade)) * fog;
+                  const c = awningRoofTex[(ty << 5) + tx];
+                  if (leFast) {
+                    const q = (light * 256) | 0;
+                    pxBuf[idx] =
+                      0xff000000 |
+                      (((((c >> 16) & 255) * q) >> 8) << 16) |
+                      (((((c >> 8) & 255) * q) >> 8) << 8) |
+                      (((c & 255) * q) >> 8);
+                  } else {
+                    pxBuf[idx] = shadeColor(c, light);
+                  }
+                  depthBuf[idx] = rowDist;
                 }
-                depthBuf[idx] = rowDist;
+                idx += rw;
               }
-              idx += rw;
+              if (spanEnd >= yBottom - 1) {
+                const newBot = spanStart - 1;
+                if (newBot < yBottom) yBottom = newBot;
+              }
             }
-            if (spanEnd >= yBottom - 1) {
-              const newBot = spanStart - 1;
-              if (newBot < yBottom) yBottom = newBot;
-            }
-          }
-        }
+          } else if (eyeZ < curCeilH) {
+            const dz = (eyeZ - curCeilH) * rh;
+            const cNear = horizon + dz / curDist;
+            const cFar = horizon + dz / clampedNextDist;
+            const ceilFloor = Math.max(yTop, portalTop);
+            const spanStart = Math.max(ceilFloor, Math.ceil(cNear));
+            const spanEnd = Math.min(yBottom, horizon - 1, Math.floor(cFar));
 
-        // Interior Awning Underside (ribbed steel truss soffit)
-        if (curWallType === 0 && curCeilH > 0 && eyeZ < curCeilH && yTop <= yBottom && curDist < MAX_RENDER_DIST) {
-          const dz = (eyeZ - curCeilH) * rh;
-          const cNear = horizon + dz / curDist;
-          const cFar = horizon + dz / clampedNextDist;
-          const ceilFloor = Math.max(yTop, portalTop);
-          const spanStart = Math.max(ceilFloor, Math.ceil(cNear));
-          const spanEnd = Math.min(yBottom, horizon - 1, Math.floor(cFar));
-
-          if (spanStart <= spanEnd) {
-            let idx = spanStart * rw + x;
-            for (let y = spanStart; y <= spanEnd; y++) {
-              const posDist = -dz * invDyLut[horizon - y];
-              if (posDist < depthBuf[idx]) {
-                const fx = camX + rayDirX * posDist;
-                const fy = camY + rayDirY * posDist;
-                const tx = ((fx * FLOOR_SIZE) | 0) & (FLOOR_SIZE - 1);
-                const ty = ((fy * FLOOR_SIZE) | 0) & (FLOOR_SIZE - 1);
-                const fog = posDist > 9 ? Math.max(0.32, 1 - (posDist - 9) * 0.115) : 1;
-                const light = Math.max(0.42, Math.min(1.0, 0.98 - posDist * 0.03 + flashBoost * 0.4)) * fog;
-                const c = awningUnderTex[(ty << 5) + tx];
-                if (leFast) {
-                  const q = (light * 256) | 0;
-                  pxBuf[idx] =
-                    0xff000000 |
-                    (((((c >> 16) & 255) * q) >> 8) << 16) |
-                    (((((c >> 8) & 255) * q) >> 8) << 8) |
-                    (((c & 255) * q) >> 8);
-                } else {
-                  pxBuf[idx] = shadeColor(c, light);
+            if (spanStart <= spanEnd) {
+              let idx = spanStart * rw + x;
+              for (let y = spanStart; y <= spanEnd; y++) {
+                const posDist = -dz * invDyLut[horizon - y];
+                if (posDist < depthBuf[idx]) {
+                  const fx = camX + rayDirX * posDist;
+                  const fy = camY + rayDirY * posDist;
+                  const tx = ((fx * FLOOR_SIZE) | 0) & (FLOOR_SIZE - 1);
+                  const ty = ((fy * FLOOR_SIZE) | 0) & (FLOOR_SIZE - 1);
+                  const fog = posDist > 9 ? Math.max(0.32, 1 - (posDist - 9) * 0.115) : 1;
+                  const light = Math.max(0.42, Math.min(1.0, 0.98 - posDist * 0.03 + flashBoost * 0.4)) * fog;
+                  const c = awningUnderTex[(ty << 5) + tx];
+                  if (leFast) {
+                    const q = (light * 256) | 0;
+                    pxBuf[idx] =
+                      0xff000000 |
+                      (((((c >> 16) & 255) * q) >> 8) << 16) |
+                      (((((c >> 8) & 255) * q) >> 8) << 8) |
+                      (((c & 255) * q) >> 8);
+                  } else {
+                    pxBuf[idx] = shadeColor(c, light);
+                  }
+                  depthBuf[idx] = posDist;
                 }
-                depthBuf[idx] = posDist;
+                idx += rw;
               }
-              idx += rw;
+              const newTop = spanEnd + 1;
+              if (newTop > portalTop) portalTop = newTop;
+              if (spanStart <= yTop + 1 && newTop > yTop) yTop = newTop;
             }
-            const newTop = spanEnd + 1;
-            if (newTop > portalTop) portalTop = newTop;
-            if (spanStart <= yTop + 1 && newTop > yTop) yTop = newTop;
           }
         }
 
@@ -738,96 +811,97 @@ export class DoomRaycaster {
           }
         }
 
-        // Interior Ceiling Step Down
-        if (curCeilH > 0 && nextCeilH > 0 && nextCeilH < curCeilH && eyeZ < curCeilH) {
-          const ceilClip = Math.max(yTop, portalTop);
-          const cTopY = horizon + ((eyeZ - curCeilH) * rh) / nextDist;
-          const cBotY = horizon + ((eyeZ - nextCeilH) * rh) / nextDist;
-          const drawStart = Math.max(ceilClip, Math.ceil(cTopY));
-          const drawEnd = Math.min(yBottom, Math.floor(cBotY));
-          if (drawStart <= drawEnd) {
-            const texStep = (nextDist * TEX_SIZE) / rh;
-            let texPos = (curCeilH - eyeZ + ((drawStart - horizon) * nextDist) / rh) * TEX_SIZE;
-            let idx = drawStart * rw + x;
-            const fLight = light * 0.9;
-            const fastCeilStep = leFast && fLight <= 1.0;
-            const qCeilStep = (fLight * 256) | 0;
-            for (let y = drawStart; y <= drawEnd; y++) {
-              if (nextDist < depthBuf[idx]) {
-                const texY = (texPos | 0) & (TEX_SIZE - 1);
-                const c = awningFasciaTex[(texY << 6) + texX];
-                pxBuf[idx] = fastCeilStep
-                  ? 0xff000000 |
-                    (((((c >> 16) & 255) * qCeilStep) >> 8) << 16) |
-                    (((((c >> 8) & 255) * qCeilStep) >> 8) << 8) |
-                    (((c & 255) * qCeilStep) >> 8)
-                  : shadeColor(c, fLight);
-                depthBuf[idx] = nextDist;
+        // Interior Ceiling Step Down & Exterior Awning Fascias (skipped completely when sector has no ceilings)
+        if (hasCeilings) {
+          if (curCeilH > 0 && nextCeilH > 0 && nextCeilH < curCeilH && eyeZ < curCeilH) {
+            const ceilClip = Math.max(yTop, portalTop);
+            const cTopY = horizon + ((eyeZ - curCeilH) * rh) / nextDist;
+            const cBotY = horizon + ((eyeZ - nextCeilH) * rh) / nextDist;
+            const drawStart = Math.max(ceilClip, Math.ceil(cTopY));
+            const drawEnd = Math.min(yBottom, Math.floor(cBotY));
+            if (drawStart <= drawEnd) {
+              const texStep = (nextDist * TEX_SIZE) / rh;
+              let texPos = (curCeilH - eyeZ + ((drawStart - horizon) * nextDist) / rh) * TEX_SIZE;
+              let idx = drawStart * rw + x;
+              const fLight = light * 0.9;
+              const fastCeilStep = leFast && fLight <= 1.0;
+              const qCeilStep = (fLight * 256) | 0;
+              for (let y = drawStart; y <= drawEnd; y++) {
+                if (nextDist < depthBuf[idx]) {
+                  const texY = (texPos | 0) & (TEX_SIZE - 1);
+                  const c = awningFasciaTex[(texY << 6) + texX];
+                  pxBuf[idx] = fastCeilStep
+                    ? 0xff000000 |
+                      (((((c >> 16) & 255) * qCeilStep) >> 8) << 16) |
+                      (((((c >> 8) & 255) * qCeilStep) >> 8) << 8) |
+                      (((c & 255) * qCeilStep) >> 8)
+                    : shadeColor(c, fLight);
+                  depthBuf[idx] = nextDist;
+                }
+                texPos += texStep;
+                idx += rw;
               }
-              texPos += texStep;
-              idx += rw;
-            }
-            portalTop = Math.max(portalTop, drawEnd + 1);
-            if (drawStart <= yTop + 1) yTop = Math.max(yTop, drawEnd + 1);
-          }
-        }
-
-        // Exterior Awning Eave Valance or Stepped Canopy Ridge Riser
-        if (curCeilH === 0 && nextCeilH > 0 && fasciaCount < MAX_COL_FASCIAS) {
-          const fTopH = nextRoofTopH;
-          const fBotH = nextCeilH;
-          const fTopY = horizon + ((eyeZ - fTopH) * rh) / nextDist;
-          const fBotY = horizon + ((eyeZ - fBotH) * rh) / nextDist;
-          const drawStart = Math.max(0, Math.ceil(fTopY));
-          const drawEnd = Math.min(rh - 1, Math.floor(fBotY));
-          if (drawStart <= drawEnd) {
-            this.fasciaStartArr[fasciaCount] = drawStart;
-            this.fasciaEndArr[fasciaCount] = drawEnd;
-            this.fasciaTopHArr[fasciaCount] = fTopH;
-            this.fasciaBotHArr[fasciaCount] = fBotH;
-            this.fasciaDistArr[fasciaCount] = nextDist;
-            this.fasciaTexXArr[fasciaCount] = texX;
-            this.fasciaLightArr[fasciaCount] = light;
-            fasciaCount++;
-            if (eyeZ < fBotH) {
-              portalTop = Math.max(portalTop, Math.min(yBottom, drawEnd) + 1);
+              portalTop = Math.max(portalTop, drawEnd + 1);
+              if (drawStart <= yTop + 1) yTop = Math.max(yTop, drawEnd + 1);
             }
           }
-        } else if (
-          curCeilH > 0 &&
-          nextRoofTopH > curRoofTopH &&
-          (sawExterior || eyeZ >= curRoofTopH - 0.15) &&
-          fasciaCount < MAX_COL_FASCIAS
-        ) {
-          const fTopH = nextRoofTopH;
-          const fBotH = curRoofTopH;
-          const fTopY = horizon + ((eyeZ - fTopH) * rh) / nextDist;
-          const fBotY = horizon + ((eyeZ - fBotH) * rh) / nextDist;
-          const drawStart = Math.max(0, Math.ceil(fTopY));
-          const drawEnd = Math.min(rh - 1, Math.floor(fBotY));
-          if (drawStart <= drawEnd) {
-            this.fasciaStartArr[fasciaCount] = drawStart;
-            this.fasciaEndArr[fasciaCount] = drawEnd;
-            this.fasciaTopHArr[fasciaCount] = fTopH;
-            this.fasciaBotHArr[fasciaCount] = fBotH;
-            this.fasciaDistArr[fasciaCount] = nextDist;
-            this.fasciaTexXArr[fasciaCount] = texX;
-            this.fasciaLightArr[fasciaCount] = light * 0.96;
-            fasciaCount++;
-          }
-        }
 
-        if (nextCeilH === 0) {
-          portalTop = yTop;
-          sawExterior = true;
+          if (curCeilH === 0 && nextCeilH > 0 && fasciaCount < MAX_COL_FASCIAS) {
+            const fTopH = nextRoofTopH;
+            const fBotH = nextCeilH;
+            const fTopY = horizon + ((eyeZ - fTopH) * rh) / nextDist;
+            const fBotY = horizon + ((eyeZ - fBotH) * rh) / nextDist;
+            const drawStart = Math.max(0, Math.ceil(fTopY));
+            const drawEnd = Math.min(rh - 1, Math.floor(fBotY));
+            if (drawStart <= drawEnd) {
+              this.fasciaStartArr[fasciaCount] = drawStart;
+              this.fasciaEndArr[fasciaCount] = drawEnd;
+              this.fasciaTopHArr[fasciaCount] = fTopH;
+              this.fasciaBotHArr[fasciaCount] = fBotH;
+              this.fasciaDistArr[fasciaCount] = nextDist;
+              this.fasciaTexXArr[fasciaCount] = texX;
+              this.fasciaLightArr[fasciaCount] = light;
+              fasciaCount++;
+              if (eyeZ < fBotH) {
+                portalTop = Math.max(portalTop, Math.min(yBottom, drawEnd) + 1);
+              }
+            }
+          } else if (
+            curCeilH > 0 &&
+            nextRoofTopH > curRoofTopH &&
+            (sawExterior || eyeZ >= curRoofTopH - 0.15) &&
+            fasciaCount < MAX_COL_FASCIAS
+          ) {
+            const fTopH = nextRoofTopH;
+            const fBotH = curRoofTopH;
+            const fTopY = horizon + ((eyeZ - fTopH) * rh) / nextDist;
+            const fBotY = horizon + ((eyeZ - fBotH) * rh) / nextDist;
+            const drawStart = Math.max(0, Math.ceil(fTopY));
+            const drawEnd = Math.min(rh - 1, Math.floor(fBotY));
+            if (drawStart <= drawEnd) {
+              this.fasciaStartArr[fasciaCount] = drawStart;
+              this.fasciaEndArr[fasciaCount] = drawEnd;
+              this.fasciaTopHArr[fasciaCount] = fTopH;
+              this.fasciaBotHArr[fasciaCount] = fBotH;
+              this.fasciaDistArr[fasciaCount] = nextDist;
+              this.fasciaTexXArr[fasciaCount] = texX;
+              this.fasciaLightArr[fasciaCount] = light * 0.96;
+              fasciaCount++;
+            }
+          }
+
+          if (nextCeilH === 0) {
+            portalTop = yTop;
+            sawExterior = true;
+          }
+          curCeilH = nextCeilH;
+          curRoofTier = nextRoofTier;
         }
         curDist = nextDist;
         curCellIdx = outOfBounds ? -1 : nextIdx;
         curWallType = hitWall;
         curWallTopH = nextWallTopH;
         curFloorH = nextFloorH;
-        curCeilH = nextCeilH;
-        curRoofTier = nextRoofTier;
       }
 
       // Seal deep roofed interiors (so MAX_RENDER_DIST inside an open doorway never leaks outdoor sky)
@@ -1110,7 +1184,7 @@ export class DoomRaycaster {
     }
 
     // 3. Project & Draw Sprites with Wall-Depth Stripe Culling & Fixed-Point Sampling
-    const maxSprPx = rh * 3;
+    const maxSprPx = (rh * 2.15) | 0;
     const whiteFlash = packRgba(255, 248, 232);
     const shieldPulse = ((timeSec * 8) | 0) & 1;
     const shieldAuraCol = shieldPulse ? packRgba(255, 118, 214) : packRgba(238, 64, 174);
@@ -1154,50 +1228,70 @@ export class DoomRaycaster {
       const fastSpr = leFast && !sp.hitFlash && !sp.windupGlow && !sp.shieldGlow && light <= 1.0;
       const qSpr = (light * 256) | 0;
 
-      for (let stripe = drawStartX; stripe <= drawEndX; stripe++) {
-        // Early wall-depth column reject before touching any vertical pixels
-        if (transformY >= wallDepth[stripe]) continue;
+      if (fastSpr) {
+        for (let stripe = drawStartX; stripe <= drawEndX; stripe++) {
+          if (transformY >= wallDepth[stripe]) continue;
+          const texX = (((stripe - origStartX) * spSize) / spriteWidth) | 0;
+          if (texX < 0 || texX >= spSize) continue;
 
-        const texX = (((stripe - origStartX) * spSize) / spriteWidth) | 0;
-        if (texX < 0 || texX >= spSize) continue;
-
-        let tyFixed = tyStart;
-        let pIdx = drawStartY * rw + stripe;
-        for (let y = drawStartY; y <= drawEndY; y++) {
-          if (transformY < depthBuf[pIdx]) {
-            const texY = tyFixed >> 16;
-            if (texY >= 0 && texY < spSize) {
-              const col = spTex[texY * spSize + texX];
-              if (col !== 0) {
-                if (sp.hitFlash) {
-                  pxBuf[pIdx] = whiteFlash;
-                } else if (sp.shieldGlow) {
-                  pxBuf[pIdx] = (((stripe + y) & 3) === 0 ? shieldAuraCol : shadeColor(col, light * 1.12, 65, 14, 52));
-                } else if (sp.windupGlow) {
-                  pxBuf[pIdx] = shadeColor(col, light * 1.2, 48, 22, 0);
-                } else if (fastSpr) {
+          let tyFixed = tyStart;
+          let pIdx = drawStartY * rw + stripe;
+          for (let y = drawStartY; y <= drawEndY; y++) {
+            if (transformY < depthBuf[pIdx]) {
+              const texY = tyFixed >> 16;
+              if (texY >= 0 && texY < spSize) {
+                const col = spTex[texY * spSize + texX];
+                if (col !== 0) {
                   pxBuf[pIdx] =
                     0xff000000 |
                     (((((col >> 16) & 255) * qSpr) >> 8) << 16) |
                     (((((col >> 8) & 255) * qSpr) >> 8) << 8) |
                     (((col & 255) * qSpr) >> 8);
-                } else {
-                  pxBuf[pIdx] = shadeColor(col, light);
-                }
-              } else if (sp.shieldGlow) {
-                // Shimmering crystalline Abyssal Barrier rim around Succubus silhouette
-                const dxS = (texX - (spSize >> 1)) / (spSize * 0.44);
-                const dyS = (texY - (spSize >> 1)) / (spSize * 0.46);
-                const r2 = dxS * dxS + dyS * dyS;
-                const facet = Math.abs(dxS) + Math.abs(dyS);
-                if (((r2 >= 0.84 && r2 <= 1.0) || (facet >= 1.18 && facet <= 1.28)) && (((stripe ^ y) & 1) === 0)) {
-                  pxBuf[pIdx] = shieldAuraCol;
                 }
               }
             }
+            tyFixed += tyStep;
+            pIdx += rw;
           }
-          tyFixed += tyStep;
-          pIdx += rw;
+        }
+      } else {
+        for (let stripe = drawStartX; stripe <= drawEndX; stripe++) {
+          if (transformY >= wallDepth[stripe]) continue;
+
+          const texX = (((stripe - origStartX) * spSize) / spriteWidth) | 0;
+          if (texX < 0 || texX >= spSize) continue;
+
+          let tyFixed = tyStart;
+          let pIdx = drawStartY * rw + stripe;
+          for (let y = drawStartY; y <= drawEndY; y++) {
+            if (transformY < depthBuf[pIdx]) {
+              const texY = tyFixed >> 16;
+              if (texY >= 0 && texY < spSize) {
+                const col = spTex[texY * spSize + texX];
+                if (col !== 0) {
+                  if (sp.hitFlash) {
+                    pxBuf[pIdx] = whiteFlash;
+                  } else if (sp.shieldGlow) {
+                    pxBuf[pIdx] = (((stripe + y) & 3) === 0 ? shieldAuraCol : shadeColor(col, light * 1.12, 65, 14, 52));
+                  } else if (sp.windupGlow) {
+                    pxBuf[pIdx] = shadeColor(col, light * 1.2, 48, 22, 0);
+                  } else {
+                    pxBuf[pIdx] = shadeColor(col, light);
+                  }
+                } else if (sp.shieldGlow) {
+                  const dxS = (texX - (spSize >> 1)) / (spSize * 0.44);
+                  const dyS = (texY - (spSize >> 1)) / (spSize * 0.46);
+                  const r2 = dxS * dxS + dyS * dyS;
+                  const facet = Math.abs(dxS) + Math.abs(dyS);
+                  if (((r2 >= 0.84 && r2 <= 1.0) || (facet >= 1.18 && facet <= 1.28)) && (((stripe ^ y) & 1) === 0)) {
+                    pxBuf[pIdx] = shieldAuraCol;
+                  }
+                }
+              }
+            }
+            tyFixed += tyStep;
+            pIdx += rw;
+          }
         }
       }
     }
