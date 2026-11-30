@@ -9,13 +9,16 @@ export const CLICHE_PENTAGRAMS: ReadonlyArray<{ x: number; y: number }> = [
   { x: 23.5, y: 11.0 },
 ];
 
-export const DASH_IFRAME_DURATION = 0.16;
+export const DASH_IFRAME_DURATION = 0.22;
 export const DASH_IFRAME_GUARD_COOLDOWN = 0.65;
 export const CYBERDEMON_MAX_HP = 2600;
 export const SUCCUBUS_MAX_HP = 3800;
 export const HELLLORD_MAX_HP = 4200;
+export const V2_MAX_HP = 7200;
+export const CLICHE_MAX_ROUND = 25;
 
 export function getBossDisplayName(kind: EnemyKind): string {
+  if (kind === 'v2') return 'V2 · MÁQUINA DE GUERRA SUPREMA';
   if (kind === 'helllord') return 'SEÑOR DEL INFIERNO · JEFE FINAL';
   if (kind === 'succubus') return 'SÚCUBO REINA · SEÑORA DEL ABISMO';
   return 'CYBERDEMON · TITÁN DEL ABISMO';
@@ -26,7 +29,7 @@ export function extractBossHudList(enemies: ReadonlyArray<Enemy>): BossHudInfo[]
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
     if (!e.active || e.corpse || e.hp <= 0) continue;
-    if (e.kind !== 'cyberdemon' && e.kind !== 'succubus' && e.kind !== 'helllord') continue;
+    if (e.kind !== 'cyberdemon' && e.kind !== 'succubus' && e.kind !== 'helllord' && e.kind !== 'v2') continue;
     list.push({
       id: e.id,
       kind: e.kind,
@@ -41,17 +44,56 @@ export function extractBossHudList(enemies: ReadonlyArray<Enemy>): BossHudInfo[]
   return list;
 }
 
-export function getClicheBossDamageMultiplier(dlcMode: boolean, round: number): number {
-  if (dlcMode && round > 0 && round % 15 === 0 && round % 20 !== 0) {
-    return 0.4; // Round 15 Cyberdemon + Succubus deal 60% less damage
+export function getBossMaxHp(kind: EnemyKind, dlcMode: boolean, round = 0): number {
+  if (kind === 'v2') {
+    return dlcMode && round >= 25 ? 9200 : V2_MAX_HP;
   }
+  if (kind === 'helllord') {
+    return dlcMode && round === 20 ? 6400 : HELLLORD_MAX_HP;
+  }
+  if (kind === 'succubus') {
+    if (!dlcMode) return Math.round(SUCCUBUS_MAX_HP * 1.3);
+    // Keep Round 15 completely untouched; buff Round 10 solo boss
+    return round === 10 ? 5200 : SUCCUBUS_MAX_HP;
+  }
+  if (kind === 'cyberdemon') {
+    if (!dlcMode) return Math.round(CYBERDEMON_MAX_HP * 1.3);
+    // Keep Round 15 completely untouched; buff Round 5 solo boss
+    return round === 5 ? 3600 : CYBERDEMON_MAX_HP;
+  }
+  return CYBERDEMON_MAX_HP;
+}
+
+export function getClicheBossDamageMultiplier(dlcMode: boolean, round: number): number {
+  if (!dlcMode || round <= 0) return 1;
+  // Round 15 stays completely untouched
+  if (round === 15 || (round % 15 === 0 && round % 20 !== 0)) {
+    return 0.4;
+  }
+  if (round === 5) return 1.25;
+  if (round === 10) return 1.28;
+  if (round === 20) return 1.32;
+  if (round >= 25) return 1.35;
   return 1;
 }
 
-export function getClicheBossCooldownMultiplier(dlcMode: boolean, round: number): number {
-  if (dlcMode && round > 0 && round % 15 === 0 && round % 20 !== 0) {
-    return 1.9; // Round 15 bosses fire much less frequently to keep frame pacing smooth
+export function getBossDamageMultiplier(kind: EnemyKind, dlcMode: boolean, round: number): number {
+  if (!dlcMode && (kind === 'cyberdemon' || kind === 'succubus')) {
+    return 1.3; // Cyberdemon & Lusty are 30% stronger in Normal Mode
   }
+  return getClicheBossDamageMultiplier(dlcMode, round);
+}
+
+export function getClicheBossCooldownMultiplier(dlcMode: boolean, round: number): number {
+  if (!dlcMode || round <= 0) return 1;
+  // Round 15 stays completely untouched
+  if (round === 15 || (round % 15 === 0 && round % 20 !== 0)) {
+    return 1.9;
+  }
+  if (round === 5) return 0.85;
+  if (round === 10) return 0.84;
+  if (round === 20) return 0.82;
+  if (round >= 25) return 0.78;
   return 1;
 }
 
@@ -68,7 +110,7 @@ export const RARITY_META: Record<
 > = {
   comun: {
     label: 'COMÚN',
-    dmgBonusPct: 4,
+    dmgBonusPct: 10,
     weight: 40,
     borderClass: 'border-[#6b7280]',
     badgeClass: 'bg-[#1f2937] text-[#e5e7eb]',
@@ -76,7 +118,7 @@ export const RARITY_META: Record<
   },
   raro: {
     label: 'RARO',
-    dmgBonusPct: 7,
+    dmgBonusPct: 13,
     weight: 28,
     borderClass: 'border-[#38bdf8]',
     badgeClass: 'bg-[#0c2d48] text-[#7dd3fc]',
@@ -84,7 +126,7 @@ export const RARITY_META: Record<
   },
   epico: {
     label: 'ÉPICO',
-    dmgBonusPct: 11,
+    dmgBonusPct: 17,
     weight: 18,
     borderClass: 'border-[#a855f7]',
     badgeClass: 'bg-[#2e1065] text-[#e9d5ff]',
@@ -92,7 +134,7 @@ export const RARITY_META: Record<
   },
   legendario: {
     label: 'LEGENDARIO',
-    dmgBonusPct: 16,
+    dmgBonusPct: 22,
     weight: 10,
     borderClass: 'border-[#f59e0b]',
     badgeClass: 'bg-[#451a03] text-[#fde68a]',
@@ -100,7 +142,7 @@ export const RARITY_META: Record<
   },
   mitico: {
     label: 'MÍTICO',
-    dmgBonusPct: 22,
+    dmgBonusPct: 28,
     weight: 4,
     borderClass: 'border-[#ef4444]',
     badgeClass: 'bg-[#450a0a] text-[#fecaca]',
@@ -124,7 +166,11 @@ export function createDefaultDlcModifiers(): DlcModifiers {
 }
 
 export function isClicheBoosterRound(round: number): boolean {
-  return round > 0;
+  return round > 0 && round < CLICHE_MAX_ROUND;
+}
+
+export function isClicheFinalRound(round: number): boolean {
+  return round >= CLICHE_MAX_ROUND;
 }
 
 export function isClicheBossRound(round: number): boolean {
@@ -133,6 +179,10 @@ export function isClicheBossRound(round: number): boolean {
 
 export function isClicheHellRound(round: number): boolean {
   return round === 20;
+}
+
+export function shouldUnlockSuperArmor(dlcMode: boolean, round: number): boolean {
+  return Boolean(dlcMode && round >= 5);
 }
 
 export function getClicheBoosterChoiceCount(round: number): number {
@@ -203,11 +253,13 @@ export function rollBoosterRarity(rng: () => number = Math.random, round = 1): B
 function makeWeaponDamageOption(weaponId: WeaponId, rarity: BoosterRarity): BoosterOption {
   const spec = WEAPON_SPECS[weaponId];
   const pct = RARITY_META[rarity].dmgBonusPct;
+  const targetLabel =
+    weaponId === 0 ? `${spec.name} y Hacha de Plasma` : spec.name;
   return {
     id: `dmg_${weaponId}_${rarity}`,
     rarity,
     title: `${spec.shortName} +${pct}% DAÑO`,
-    description: `Aumenta el daño base de ${spec.name} un ${pct}% en toda la arena.`,
+    description: `Aumenta el daño base de ${targetLabel} un ${pct}% en toda la arena.`,
     statTag: `+${pct}% DAÑO`,
     kind: 'weapon_dmg',
     weaponId,
@@ -216,11 +268,11 @@ function makeWeaponDamageOption(weaponId: WeaponId, rarity: BoosterRarity): Boos
 }
 
 const DASH_MAX_PCT_BY_RARITY: Record<BoosterRarity, number> = {
-  comun: 10,
-  raro: 15,
-  epico: 25,
-  legendario: 35,
-  mitico: 50,
+  comun: 16,
+  raro: 21,
+  epico: 31,
+  legendario: 41,
+  mitico: 56,
 };
 
 function makeDashMaxOption(rarity: BoosterRarity, mods: DlcModifiers): BoosterOption | null {
@@ -251,101 +303,101 @@ function buildUtilityPoolForRarity(
   if (rarity === 'comun') {
     pool.push(
       {
-        id: 'dash_speed_3',
+        id: 'dash_speed_9',
         rarity: 'comun',
-        title: 'IMPULSO +3% VELOCIDAD',
-        description: 'Aumenta un 3% la velocidad punta del dash.',
-        statTag: '+3% VEL. DASH',
+        title: 'IMPULSO +9% VELOCIDAD',
+        description: 'Aumenta un 9% la velocidad punta del dash.',
+        statTag: '+9% VEL. DASH',
         kind: 'dash_speed',
-        value: 0.03,
+        value: 0.09,
       },
       {
-        id: 'dash_dist_3',
+        id: 'dash_dist_9',
         rarity: 'comun',
-        title: 'ZANCADA +3% DISTANCIA',
-        description: 'Extiende un 3% el alcance total de cada dash.',
-        statTag: '+3% DIST. DASH',
+        title: 'ZANCADA +9% DISTANCIA',
+        description: 'Extiende un 9% el alcance total de cada dash.',
+        statTag: '+9% DIST. DASH',
         kind: 'dash_dist',
-        value: 0.03,
+        value: 0.09,
       },
       {
-        id: 'dash_cdr_5',
+        id: 'dash_cdr_11',
         rarity: 'comun',
-        title: 'REFRIGERACIÓN -5%',
-        description: 'Reduce un 5% la recarga del dash entre desplazamientos.',
-        statTag: '-5% RECARGA DASH',
+        title: 'REFRIGERACIÓN -11%',
+        description: 'Reduce un 11% la recarga del dash entre desplazamientos.',
+        statTag: '-11% RECARGA DASH',
         kind: 'dash_cdr',
-        value: 0.05,
+        value: 0.11,
       },
       {
-        id: 'ammo_bullets_30',
+        id: 'ammo_bullets_32',
         rarity: 'comun',
-        title: 'CAJA DE BALAS +30',
-        description: 'Añade +30 balas sin tope para Pistola y Chaingun.',
-        statTag: '+30 BALAS',
+        title: 'CAJA DE BALAS +32',
+        description: 'Añade +32 balas sin tope para Pistola y Chaingun.',
+        statTag: '+32 BALAS',
         kind: 'ammo_pack',
-        ammoGain: { bullets: 30 },
-        value: 30,
+        ammoGain: { bullets: 32 },
+        value: 32,
       },
       {
-        id: 'ammo_shells_10',
+        id: 'ammo_shells_11',
         rarity: 'comun',
-        title: 'CARTUCHOS +10',
-        description: 'Añade +10 cartuchos sin tope para la Escopeta.',
-        statTag: '+10 CARTUCHOS',
+        title: 'CARTUCHOS +11',
+        description: 'Añade +11 cartuchos sin tope para la Escopeta.',
+        statTag: '+11 CARTUCHOS',
         kind: 'ammo_pack',
-        ammoGain: { shells: 10 },
-        value: 10,
+        ammoGain: { shells: 11 },
+        value: 11,
       }
     );
   } else if (rarity === 'raro') {
     pool.push(
       {
-        id: 'dash_cdr_8',
+        id: 'dash_cdr_14',
         rarity: 'raro',
-        title: 'PROPULSOR -8% RECARGA',
-        description: 'Reduce un 8% el enfriamiento del dash para esquivas frecuentes.',
-        statTag: '-8% RECARGA DASH',
+        title: 'PROPULSOR -14% RECARGA',
+        description: 'Reduce un 14% el enfriamiento del dash para esquivas frecuentes.',
+        statTag: '-14% RECARGA DASH',
         kind: 'dash_cdr',
-        value: 0.08,
+        value: 0.14,
       },
       {
-        id: 'dash_speed_5',
+        id: 'dash_speed_11',
         rarity: 'raro',
-        title: 'IMPULSO +5% VELOCIDAD',
-        description: 'Aumenta un 5% la velocidad instantánea del dash.',
-        statTag: '+5% VEL. DASH',
+        title: 'IMPULSO +11% VELOCIDAD',
+        description: 'Aumenta un 11% la velocidad instantánea del dash.',
+        statTag: '+11% VEL. DASH',
         kind: 'dash_speed',
-        value: 0.05,
+        value: 0.11,
       },
       {
-        id: 'dash_dist_5',
+        id: 'dash_dist_11',
         rarity: 'raro',
-        title: 'ZANCADA +5% DISTANCIA',
-        description: 'Extiende un 5% la distancia total de cada dash.',
-        statTag: '+5% DIST. DASH',
+        title: 'ZANCADA +11% DISTANCIA',
+        description: 'Extiende un 11% la distancia total de cada dash.',
+        statTag: '+11% DIST. DASH',
         kind: 'dash_dist',
-        value: 0.05,
+        value: 0.11,
       },
       {
-        id: 'ammo_cells_28',
+        id: 'ammo_cells_30',
         rarity: 'raro',
-        title: 'CÉLULAS PLASMA +28',
-        description: 'Añade +28 células energéticas sin tope para el Cañón de Plasma.',
-        statTag: '+28 PLASMA',
+        title: 'CÉLULAS PLASMA +30',
+        description: 'Añade +30 células energéticas sin tope para el Cañón de Plasma.',
+        statTag: '+30 PLASMA',
         kind: 'ammo_pack',
-        ammoGain: { cells: 28 },
-        value: 28,
+        ammoGain: { cells: 30 },
+        value: 30,
       },
       {
         id: 'ammo_duo_raro',
         rarity: 'raro',
         title: 'SUMINISTRO BALÍSTICO',
-        description: 'Añade +45 balas y +14 cartuchos sin límite máximo.',
-        statTag: '+45 BALAS · +14 CART.',
+        description: 'Añade +48 balas y +15 cartuchos sin límite máximo.',
+        statTag: '+48 BALAS · +15 CART.',
         kind: 'ammo_pack',
-        ammoGain: { bullets: 45, shells: 14 },
-        value: 59,
+        ammoGain: { bullets: 48, shells: 15 },
+        value: 63,
       }
     );
   } else if (rarity === 'epico') {
@@ -362,32 +414,32 @@ function buildUtilityPoolForRarity(
     }
     pool.push(
       {
-        id: 'dash_dist_7',
+        id: 'dash_dist_13',
         rarity: 'epico',
-        title: 'ZANCADA +7% DISTANCIA',
-        description: 'Extiende un 7% la distancia recorrida al dashear.',
-        statTag: '+7% DIST. DASH',
+        title: 'ZANCADA +13% DISTANCIA',
+        description: 'Extiende un 13% la distancia recorrida al dashear.',
+        statTag: '+13% DIST. DASH',
         kind: 'dash_dist',
-        value: 0.07,
+        value: 0.13,
       },
       {
-        id: 'dash_speed_7',
+        id: 'dash_speed_13',
         rarity: 'epico',
-        title: 'TURBO +7% VELOCIDAD',
-        description: 'Aumenta un 7% la aceleración inicial del dash.',
-        statTag: '+7% VEL. DASH',
+        title: 'TURBO +13% VELOCIDAD',
+        description: 'Aumenta un 13% la aceleración inicial del dash.',
+        statTag: '+13% VEL. DASH',
         kind: 'dash_speed',
-        value: 0.07,
+        value: 0.13,
       },
       {
         id: 'ammo_heavy_epico',
         rarity: 'epico',
         title: 'CARGAMENTO INFERNAL',
-        description: 'Añade +70 balas, +20 cartuchos y +35 células de plasma.',
-        statTag: '+70/+20/+35 MUN.',
+        description: 'Añade +75 balas, +22 cartuchos y +38 células de plasma.',
+        statTag: '+75/+22/+38 MUN.',
         kind: 'ammo_pack',
-        ammoGain: { bullets: 70, shells: 20, cells: 35 },
-        value: 125,
+        ammoGain: { bullets: 75, shells: 22, cells: 38 },
+        value: 135,
       }
     );
   } else if (rarity === 'legendario') {
@@ -407,20 +459,20 @@ function buildUtilityPoolForRarity(
         id: 'dash_combo_leg',
         rarity: 'legendario',
         title: 'TURBINAS DE ÉLITE',
-        description: 'Acelera el dash (+8% velocidad, +6% distancia, -8% recarga).',
-        statTag: '+8% VEL · -8% CD',
+        description: 'Acelera el dash (+14% velocidad, +12% distancia, -14% recarga).',
+        statTag: '+14% VEL · -14% CD',
         kind: 'dash_combo',
-        value: 0.08,
+        value: 0.14,
       },
       {
         id: 'ammo_war_leg',
         rarity: 'legendario',
         title: 'ARSENAL DE GUERRA',
-        description: 'Suministro masivo sin tope: +120 balas, +36 cartuchos y +65 células.',
-        statTag: '+120/+36/+65 MUN.',
+        description: 'Suministro masivo sin tope: +128 balas, +39 cartuchos y +69 células.',
+        statTag: '+128/+39/+69 MUN.',
         kind: 'ammo_pack',
-        ammoGain: { bullets: 120, shells: 36, cells: 65 },
-        value: 221,
+        ammoGain: { bullets: 128, shells: 39, cells: 69 },
+        value: 236,
       }
     );
   } else if (rarity === 'mitico') {
@@ -429,8 +481,8 @@ function buildUtilityPoolForRarity(
         id: 'dash_iframes',
         rarity: 'mitico',
         title: 'ESQUIVA FANTASMA',
-        description: 'Concede 0.16s de invencibilidad al iniciar el dash (guardia interna 0.65s).',
-        statTag: '0.16s I-FRAMES',
+        description: 'Concede 0.22s de invencibilidad al iniciar el dash (guardia interna 0.65s).',
+        statTag: '0.22s I-FRAMES',
         kind: 'dash_iframes',
         value: DASH_IFRAME_DURATION,
       });
@@ -439,11 +491,11 @@ function buildUtilityPoolForRarity(
       id: 'ammo_mythic',
       rarity: 'mitico',
       title: 'RESERVA DEL ABISMO',
-      description: 'Recarga colosal sin tope: +200 balas, +60 cartuchos y +110 células.',
-      statTag: '+200/+60/+110 MUN.',
+      description: 'Recarga colosal sin tope: +212 balas, +64 cartuchos y +117 células.',
+      statTag: '+212/+64/+117 MUN.',
       kind: 'ammo_pack',
-      ammoGain: { bullets: 200, shells: 60, cells: 110 },
-      value: 370,
+      ammoGain: { bullets: 212, shells: 64, cells: 117 },
+      value: 393,
     });
   }
 
@@ -532,6 +584,10 @@ export function applyBoosterToModifiers(mods: DlcModifiers, option: BoosterOptio
         next.weaponDamageMult[option.weaponId] = Number(
           (next.weaponDamageMult[option.weaponId] + option.value).toFixed(4)
         );
+        // Base axe boosters apply equally to the Hacha de Plasma / Espada de Plasma Roja
+        if (option.weaponId === 0) {
+          next.weaponDamageMult[5] = next.weaponDamageMult[0];
+        }
       }
       break;
     case 'axe_parry':
@@ -547,12 +603,12 @@ export function applyBoosterToModifiers(mods: DlcModifiers, option: BoosterOptio
       next.dashDurationMult = Number((next.dashDurationMult + option.value).toFixed(4));
       break;
     case 'dash_cdr':
-      next.dashCooldownMult = Math.max(0.62, Number((next.dashCooldownMult * (1 - option.value)).toFixed(4)));
+      next.dashCooldownMult = Math.max(0.56, Number((next.dashCooldownMult * (1 - option.value)).toFixed(4)));
       break;
     case 'dash_combo':
-      next.dashSpeedMult = Number((next.dashSpeedMult + 0.08).toFixed(4));
-      next.dashDurationMult = Number((next.dashDurationMult + 0.06).toFixed(4));
-      next.dashCooldownMult = Math.max(0.62, Number((next.dashCooldownMult * 0.92).toFixed(4)));
+      next.dashSpeedMult = Number((next.dashSpeedMult + 0.14).toFixed(4));
+      next.dashDurationMult = Number((next.dashDurationMult + 0.12).toFixed(4));
+      next.dashCooldownMult = Math.max(0.56, Number((next.dashCooldownMult * 0.86).toFixed(4)));
       break;
     case 'dash_max':
       next.dashMaxPct = Math.min(2.0, Number((next.dashMaxPct + option.value).toFixed(4)));
@@ -595,7 +651,7 @@ export function buildClicheWave(
 
     if (round === 5) {
       spawns.push({ kind: 'cyberdemon', x: 17.0, y: 11.0 });
-      banner = 'RONDA 5 · JEFE: CYBERDEMON DEL INFIERNO';
+      banner = 'RONDA 5 · SUPER ARMADURA (200) · JEFE: CYBERDEMON';
     } else if (round === 10) {
       spawns.push({ kind: 'succubus', x: 17.0, y: 11.0 });
       banner = 'RONDA 10 · JEFE: SÚCUBO REINA (LUSTY)';
@@ -606,6 +662,9 @@ export function buildClicheWave(
     } else if (round === 20) {
       spawns.push({ kind: 'helllord', x: 17.0, y: 10.5 });
       banner = 'RONDA 20 · JEFE FINAL: SEÑOR DEL INFIERNO';
+    } else if (round === 25) {
+      spawns.push({ kind: 'v2', x: 17.0, y: 10.5 });
+      banner = 'RONDA 25 · JEFE EXTRA FINAL: V2 (PROTOTIPO SUPREMO)';
     } else if (round % 20 === 0) {
       spawns.push({ kind: 'helllord', x: 17.0, y: 10.5 });
       spawns.push({ kind: 'succubus', x: northEast.x, y: northEast.y });

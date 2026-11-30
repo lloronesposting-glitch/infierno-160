@@ -346,8 +346,16 @@ export const GameModals: React.FC<GameModalsProps> = ({ hud, engineRef }) => {
               <div className="mt-0.5 font-mono-num text-lg font-bold text-[#fbbf24]">{hud.hp}%</div>
             </div>
             <div>
-              <div className="text-[10px] font-bold tracking-widest text-[#94867c]">ARMADURA</div>
-              <div className="mt-0.5 font-mono-num text-lg font-bold text-[#60a5fa]">{hud.armor}%</div>
+              <div className="text-[10px] font-bold tracking-widest text-[#94867c]">
+                {hud.superArmor ? 'SUPER ARMADURA' : 'ARMADURA'}
+              </div>
+              <div
+                className={`mt-0.5 font-mono-num text-lg font-bold ${
+                  hud.superArmor ? 'text-[#38bdf8]' : 'text-[#60a5fa]'
+                }`}
+              >
+                {hud.superArmor ? `${hud.armor}/${hud.maxArmor}` : `${hud.armor}%`}
+              </div>
             </div>
           </div>
 
@@ -427,7 +435,9 @@ export const GameModals: React.FC<GameModalsProps> = ({ hud, engineRef }) => {
         </h2>
         <p className="mt-1 text-xs font-medium text-[#a6988e]">
           {isVictory
-            ? 'Todos los sectores despejados con éxito.'
+            ? hud.dlcMode
+              ? '¡V2 destruido en la Ronda 25 de Cliche Survivor!'
+              : 'Todos los sectores despejados con éxito.'
             : hud.dlcMode
             ? `Derrotado en CLICHE SURVIVOR · Ronda ${hud.dlcRound}`
             : `Derrotado en ${hud.sectorName}`}
@@ -447,10 +457,32 @@ export const GameModals: React.FC<GameModalsProps> = ({ hud, engineRef }) => {
             <div className="mt-0.5 font-mono-num text-lg font-bold text-[#fbbf24]">{hud.hp}%</div>
           </div>
           <div>
-            <div className="text-[10px] font-bold tracking-widest text-[#94867c]">ARMADURA</div>
-            <div className="mt-0.5 font-mono-num text-lg font-bold text-[#60a5fa]">{hud.armor}%</div>
+            <div className="text-[10px] font-bold tracking-widest text-[#94867c]">
+              {hud.superArmor ? 'SUPER ARMADURA' : 'ARMADURA'}
+            </div>
+            <div
+              className={`mt-0.5 font-mono-num text-lg font-bold ${
+                hud.superArmor ? 'text-[#38bdf8]' : 'text-[#60a5fa]'
+              }`}
+            >
+              {hud.superArmor ? `${hud.armor}/${hud.maxArmor}` : `${hud.armor}%`}
+            </div>
           </div>
         </div>
+
+        {isVictory && hud.v2EasterEgg && !hud.dlcMode && (
+          <div
+            data-testid="v2-lista-easter-egg"
+            className="mt-4 border border-[#f59e0b]/70 bg-[#231409] px-3 py-2.5 text-center"
+          >
+            <div className="text-[10px] font-bold tracking-[0.2em] text-[#fbbf24]">
+              EASTER EGG DESBLOQUEADO · SIN CHEATS
+            </div>
+            <p className="mt-1 text-xs font-semibold text-[#fef3c7]">
+              Escribe <span className="font-mono-num font-extrabold text-[#fde68a]">lista</span> con el teclado para ver todos los cheats secretos.
+            </p>
+          </div>
+        )}
 
         <div className="mt-5 flex flex-col gap-2.5">
           <button

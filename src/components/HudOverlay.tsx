@@ -318,12 +318,15 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({ hud, engineRef }) => {
               {hud.bosses.map((b) => {
                 const isSuccubus = b.kind === 'succubus';
                 const isHelllord = b.kind === 'helllord';
+                const isV2 = b.kind === 'v2';
                 return (
                   <div
                     key={b.id}
                     data-testid={`boss-health-bar-${b.kind}`}
                     className={`border px-3 py-1.5 ${
-                      isSuccubus
+                      isV2
+                        ? 'border-[#f59e0b] bg-[#1a0a0c]'
+                        : isSuccubus
                         ? 'border-[#701a4b] bg-[#160a14]'
                         : isHelllord
                         ? 'border-[#7c2d12] bg-[#160a08]'
@@ -332,7 +335,7 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({ hud, engineRef }) => {
                   >
                     <div
                       className={`flex items-baseline justify-between gap-2 text-[10px] font-bold tracking-widest ${
-                        isSuccubus ? 'text-[#f9a8d4]' : 'text-[#fca5a5]'
+                        isV2 ? 'text-[#fde68a]' : isSuccubus ? 'text-[#f9a8d4]' : 'text-[#fca5a5]'
                       }`}
                     >
                       <span className="truncate">{b.name}</span>
@@ -343,7 +346,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({ hud, engineRef }) => {
                     <div className="mt-1 h-2 w-full bg-[#2a1212] overflow-hidden">
                       <div
                         className={`h-full ${
-                          isSuccubus
+                          isV2
+                            ? 'bg-gradient-to-r from-[#dc2626] via-[#ef4444] to-[#facc15]'
+                            : isSuccubus
                             ? 'bg-gradient-to-r from-[#be185d] via-[#ec4899] to-[#f472b6]'
                             : isHelllord
                             ? 'bg-gradient-to-r from-[#b91c1c] via-[#ef4444] to-[#f59e0b]'
@@ -427,20 +432,51 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({ hud, engineRef }) => {
               </div>
             </div>
 
-            <div className="min-w-[78px]">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-[10px] font-bold tracking-widest text-[#a6988e]">ARMADURA</span>
-                <span className="font-mono-num text-xl font-bold leading-none text-[#60a5fa]">
-                  {hud.armor}%
-                </span>
+            {hud.superArmor ? (
+              <div
+                data-testid="hud-super-armor"
+                className="min-w-[128px] border border-[#0ea5e9]/70 bg-[#0b1926] px-2 py-1"
+              >
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-[9px] font-bold tracking-widest text-[#38bdf8]">
+                    SUPER ARMADURA
+                  </span>
+                  <span
+                    data-testid="hud-armor-value"
+                    className="font-mono-num text-base font-bold leading-none text-[#fde68a]"
+                  >
+                    {hud.armor}/{hud.maxArmor}
+                  </span>
+                </div>
+                <div className="relative mt-1 h-2 w-full bg-[#132638] overflow-hidden">
+                  <div
+                    className="absolute inset-y-0 left-0 bg-gradient-to-r from-[#06b6d4] via-[#38bdf8] to-[#facc15]"
+                    style={{ width: `${Math.max(0, Math.min(100, (hud.armor / Math.max(1, hud.maxArmor)) * 100))}%` }}
+                  />
+                </div>
+                <div className="mt-0.5 flex items-center justify-between text-[8px] font-mono-num font-bold tracking-wider text-[#7dd3fc]">
+                  <span>50/50 · MÁX 200</span>
+                </div>
               </div>
-              <div className="relative mt-1.5 h-2 w-full bg-[#261f1d] overflow-hidden">
-                <div
-                  className="absolute inset-y-0 left-0 bg-[#3b82f6]"
-                  style={{ width: `${Math.min(100, hud.armor)}%` }}
-                />
+            ) : (
+              <div className="min-w-[78px]">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-[10px] font-bold tracking-widest text-[#a6988e]">ARMADURA</span>
+                  <span
+                    data-testid="hud-armor-value"
+                    className="font-mono-num text-xl font-bold leading-none text-[#60a5fa]"
+                  >
+                    {hud.armor}%
+                  </span>
+                </div>
+                <div className="relative mt-1.5 h-2 w-full bg-[#261f1d] overflow-hidden">
+                  <div
+                    className="absolute inset-y-0 left-0 bg-[#3b82f6]"
+                    style={{ width: `${Math.min(100, hud.armor)}%` }}
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="hidden sm:block min-w-[66px]">
               <div className="flex items-baseline justify-between gap-2">

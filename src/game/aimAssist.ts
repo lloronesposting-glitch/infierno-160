@@ -620,17 +620,21 @@ export function stepUltrakillPhysics(
 export function applyDamageWithArmor(
   hp: number,
   armor: number,
-  incomingDamage: number
-): { hp: number; armor: number; hpDamage: number } {
+  incomingDamage: number,
+  _superArmor = false
+): { hp: number; armor: number; hpDamage: number; absorbed: number; phantomSaved: number } {
   const dmg = Math.max(0, Math.round(incomingDamage));
-  if (dmg === 0) return { hp, armor, hpDamage: 0 };
+  if (dmg === 0) return { hp, armor, hpDamage: 0, absorbed: 0, phantomSaved: 0 };
 
+  // Both Normal Armor and Super Armor (cap 200) use a 50/50 absorption split with zero phantom damage
   const absorbed = Math.min(armor, Math.floor(dmg * 0.5));
   const hpDamage = dmg - absorbed;
   return {
     hp: Math.max(0, hp - hpDamage),
     armor: Math.max(0, armor - absorbed),
     hpDamage,
+    absorbed,
+    phantomSaved: 0,
   };
 }
 
@@ -817,20 +821,30 @@ export type SecretCheatAction =
   | { type: 'fly' }
   | { type: 'killall' }
   | { type: 'lusty' }
+  | { type: 'v2' }
   | { type: 'secretSword' }
   | { type: 'cliche' }
   | { type: 'list' };
 
+export function shouldRevealListaEasterEgg(
+  kind: Enemy['kind'],
+  dlcMode: boolean,
+  usedGameplayCheats: boolean
+): boolean {
+  return Boolean(!dlcMode && kind === 'v2' && !usedGameplayCheats);
+}
+
 export const SECRET_CHEAT_LIST: ReadonlyArray<{ code: string; title: string; description: string }> = [
-  { code: 'nivel1 .. nivel5', title: 'Selector de Sector', description: 'Salta directamente a cualquier sector (1 al 5).' },
+  { code: 'nivel1 .. nivel5', title: 'Selector de Sector', description: 'Salta directamente a cualquier sector del Modo Clásico (desactivado en Cliche Survivor).' },
   { code: 'debug', title: 'Modo Debug', description: 'Dash 200% y Mini Hacha Plasma que devuelve proyectiles.' },
   { code: 'dios', title: 'Modo Dios', description: 'Invulnerabilidad total frente a todo daño.' },
   { code: 'todo', title: 'Arsenal Completo', description: 'Desbloquea todas las armas, munición y salud máxima en partida.' },
   { code: 'vuelo', title: 'Modo Creativo', description: 'Vuelo libre por todo el mapa (Espacio subir / C bajar).' },
   { code: 'killall', title: 'Aniquilación', description: 'Elimina instantáneamente a todos los enemigos del sector.' },
-  { code: 'lusty', title: 'Easter Egg · Súcubo Reina', description: 'Reemplaza al Cyberdemon por la Súcubo 256×256 en el Sector 5 de Campaña (desactivado en Cliche Survivor).' },
+  { code: 'lusty', title: 'Easter Egg · Súcubo Reina', description: 'Reemplaza al Cyberdemon por la Súcubo 256×256 en el Sector 5 de Campaña (+30% poder en Normal).' },
+  { code: 'v2', title: 'Jefe Extra · V2', description: 'Reemplaza únicamente al jefe del Sector 5 por V2 en Modo Clásico.' },
   { code: 'sable', title: 'Espada de Plasma Roja', description: 'Arma secreta (6): largo alcance (4.15), +60% daño y barrido automático tipo hacha.' },
-  { code: 'cliche', title: 'DLC · Cliche Survivor', description: 'Arena infernal con pentagramas, jefes R5/10/15/20, Hacha de Plasma en R10 y boosters cada ronda.' },
+  { code: 'cliche', title: 'DLC · Cliche Survivor', description: 'Arena con pentagramas, Super Armadura R5, Hacha Plasma R10, Infierno R20 y Jefe Extra V2 en R25.' },
   { code: 'lista', title: 'Lista Secreta', description: 'Abre o cierra este catálogo oculto de códigos.' },
 ];
 
@@ -846,6 +860,7 @@ export function matchSecretCheatCode(buffer: string): SecretCheatAction | null {
   if (b.endsWith('vuelo')) return { type: 'fly' };
   if (b.endsWith('killall')) return { type: 'killall' };
   if (b.endsWith('lusty')) return { type: 'lusty' };
+  if (b.endsWith('v2')) return { type: 'v2' };
   if (b.endsWith('sable')) return { type: 'secretSword' };
   if (b.endsWith('cliche')) return { type: 'cliche' };
   if (b.endsWith('lista')) return { type: 'list' };
@@ -903,7 +918,7 @@ export function stepSharedHiveBrain(
     const dy = playerY - e.y;
     const distSq = dx * dx + dy * dy;
     const sleepSq =
-      e.kind === 'cyberdemon' || e.kind === 'succubus' || e.kind === 'helllord'
+      e.kind === 'cyberdemon' || e.kind === 'succubus' || e.kind === 'helllord' || e.kind === 'v2'
         ? bossSleepDistSq
         : normalSleepDistSq;
     if (distSq > sleepSq) {
@@ -938,7 +953,7 @@ export function stepSharedHiveBrain(
     const dx = playerX - e.x;
     const dy = playerY - e.y;
     const distSq = dx * dx + dy * dy;
-    const isBoss = e.kind === 'cyberdemon' || e.kind === 'succubus' || e.kind === 'helllord';
+    const isBoss = e.kind === 'cyberdemon' || e.kind === 'succubus' || e.kind === 'helllord' || e.kind === 'v2';
     const sleepSq = isBoss ? bossSleepDistSq : normalSleepDistSq;
     if (distSq > sleepSq) continue;
 
@@ -957,13 +972,21 @@ export function stepSharedHiveBrain(
       if (isBoss) {
         const enraged = e.hp <= e.maxHp * 0.5;
         const bossSpd =
-          e.kind === 'helllord'
+          e.kind === 'v2'
+            ? e.speed * (enraged ? 1.38 : 1.08)
+            : e.kind === 'helllord'
             ? e.speed * (enraged ? 1.28 : 1.05)
             : e.speed * (enraged ? 1.25 : 1.0);
         const sx = -ny * e.strafeDir;
         const sy = nx * e.strafeDir;
         const desired =
-          e.kind === 'helllord'
+          e.kind === 'v2'
+            ? dist > 7.0
+              ? 1.05
+              : dist < 2.5
+              ? -0.45
+              : 0.32
+            : e.kind === 'helllord'
             ? dist > 6.5
               ? 1.02
               : dist < 2.2
@@ -975,7 +998,11 @@ export function stepSharedHiveBrain(
             ? -0.25
             : 0.35;
         const strafeW =
-          e.kind === 'helllord'
+          e.kind === 'v2'
+            ? dist > 12.0
+              ? 0.32
+              : 0.88
+            : e.kind === 'helllord'
             ? 0.68
             : e.kind === 'succubus'
             ? 0.62
@@ -984,9 +1011,11 @@ export function stepSharedHiveBrain(
             : 0.45;
         e.steerX = (nx * desired + sx * strafeW) * bossSpd;
         e.steerY = (ny * desired + sy * strafeW) * bossSpd;
-        const meleeTriggerDist = e.kind === 'helllord' ? 3.25 : 2.65;
+        const meleeTriggerDist = e.kind === 'helllord' ? 3.25 : e.kind === 'v2' ? 2.85 : 2.65;
         if (e.attackCooldown <= 0 && (dist < meleeTriggerDist || canFireRanged)) {
-          if (e.kind === 'helllord') {
+          if (e.kind === 'v2') {
+            e.attackPattern = dist < meleeTriggerDist ? 1 : (e.attackPattern + 1) % 3;
+          } else if (e.kind === 'helllord') {
             // Close range forces violent claw scratch (pattern 1); mid/long alternates fireball volley (0) & infernal storm (2)
             e.attackPattern = dist < meleeTriggerDist ? 1 : e.attackPattern === 0 ? 2 : 0;
           } else if (e.kind === 'succubus') {
@@ -994,7 +1023,15 @@ export function stepSharedHiveBrain(
           }
           e.state = 'windup';
           e.stateTimer =
-            e.kind === 'helllord'
+            e.kind === 'v2'
+              ? e.attackPattern === 1
+                ? enraged
+                  ? 0.13
+                  : 0.17
+                : enraged
+                ? 0.16
+                : 0.21
+              : e.kind === 'helllord'
               ? e.attackPattern === 1
                 ? enraged
                   ? 0.24
@@ -1084,5 +1121,48 @@ export function stepSharedHiveBrain(
     activeAttackers,
     telegraphedKind,
   };
+}
+
+export function computeV2TeleportSpot(
+  v2X: number,
+  v2Y: number,
+  playerX: number,
+  playerY: number,
+  strafeDir: number,
+  grid: number[],
+  mapW: number,
+  mapH: number,
+  elevations: number[] | undefined,
+  radius = 0.64
+): { x: number; y: number; z: number } | null {
+  const baseAng = Math.atan2(v2Y - playerY, v2X - playerX);
+  const dir = strafeDir >= 0 ? 1 : -1;
+  const angleOffsets = [dir * 1.45, -dir * 1.45, dir * 2.25, -dir * 2.25, Math.PI, dir * 0.85, -dir * 0.85];
+  const radii = [5.4, 6.8, 4.2];
+
+  for (let ri = 0; ri < radii.length; ri++) {
+    const r = radii[ri];
+    for (let ai = 0; ai < angleOffsets.length; ai++) {
+      const ang = baseAng + angleOffsets[ai];
+      const cx = playerX + Math.cos(ang) * r;
+      const cy = playerY + Math.sin(ang) * r;
+      const gx = Math.floor(cx);
+      const gy = Math.floor(cy);
+      if (isWallCell(grid, mapW, mapH, gx, gy)) continue;
+
+      const groundZ = getGroundElevation(elevations, mapW, mapH, cx, cy);
+      const free = ensureFreePosition(cx, cy, radius, grid, mapW, mapH, elevations, groundZ, 0.42);
+      const fgx = Math.floor(free.x);
+      const fgy = Math.floor(free.y);
+      if (isWallCell(grid, mapW, mapH, fgx, fgy)) continue;
+      if (Math.hypot(free.x - v2X, free.y - v2Y) < 2.2) continue;
+      if (Math.hypot(free.x - playerX, free.y - playerY) < 3.0) continue;
+      if (!hasLineOfSight(grid, mapW, mapH, free.x, free.y, playerX, playerY)) continue;
+
+      const fz = getGroundElevation(elevations, mapW, mapH, free.x, free.y);
+      return { x: free.x, y: free.y, z: fz };
+    }
+  }
+  return null;
 }
 

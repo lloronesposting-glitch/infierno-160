@@ -8,6 +8,7 @@ import {
   getGameAssets,
   HELLLORD_SPRITE_SIZE,
   SUCCUBUS_SPRITE_SIZE,
+  V2_SPRITE_SIZE,
   WEAPON_H,
   WEAPON_W,
 } from './textures';
@@ -665,12 +666,14 @@ test('Succubus Easter egg upgrades raycaster cleanly to 256x256 with 256x256 spr
     assert.equal(buf[i], 255);
   }
 
-  // Exact pixel-art walk0 with distinct multi-frame flight/limb strides, spread-leg & joined-hand attack poses, shield, and corpse
+  // Exact pixel-art walk0 with 6-frame flight/wing-flapping strides, spread-leg & joined-hand attack poses, shield, and corpse
   const succPoses = [
     assets.enemies.succubus.walk0,
     assets.succubusStates.flapMid,
     assets.enemies.succubus.walk1,
+    assets.succubusStates.flapDown,
     assets.succubusStates.walk2,
+    assets.succubusStates.flapUp,
     assets.succubusStates.attackFan,
     assets.succubusStates.attackPincer,
     assets.succubusStates.attackRadial,
@@ -1005,6 +1008,139 @@ test('Hell Arena renders volcanic magma floor, smoky crimson sky, obsidian walls
     }
   }
   assert.ok(bluePlasmaSlashPixels >= 200, `Expected Round 10 Plasma Axe blue slash pixels without debugMode, got ${bluePlasmaSlashPixels}`);
+});
+
+test('V2 Boss builds distinct 256x256 wing-flapping and attack sprites and renders crisply at 160x160', () => {
+  const W160 = 160;
+  const H160 = 160;
+  const buf = new Uint8ClampedArray(W160 * H160 * 4);
+  const ctx = {
+    createImageData: (cw: number, ch: number) => {
+      const b = new Uint8ClampedArray(cw * ch * 4);
+      return { data: b, width: cw, height: ch } as unknown as ImageData;
+    },
+    putImageData: (img: ImageData) => {
+      buf.set(img.data);
+    },
+  } as unknown as CanvasRenderingContext2D;
+
+  const raycaster = new DoomRaycaster(ctx);
+  raycaster.setResolution(ctx, W160, H160);
+  const assets = getGameAssets();
+  const arena = SECTORS[4];
+
+  assert.equal(V2_SPRITE_SIZE, 256);
+  const v2Poses = [
+    assets.enemies.v2.walk0,
+    assets.v2States.flapUp,
+    assets.enemies.v2.walk1,
+    assets.v2States.flapDown,
+    assets.v2States.attackShotgun,
+    assets.v2States.attackDash,
+    assets.v2States.attackOrb,
+    assets.enemies.v2.corpse,
+  ];
+  for (let i = 0; i < v2Poses.length; i++) {
+    assert.equal(v2Poses[i].length, 256 * 256);
+    for (let j = i + 1; j < v2Poses.length; j++) {
+      let diff = 0;
+      for (let p = 0; p < v2Poses[i].length; p += 16) {
+        if (v2Poses[i][p] !== v2Poses[j][p]) {
+          diff++;
+          break;
+        }
+      }
+      assert.ok(diff > 0, `V2 pose ${i} and pose ${j} must be visually distinct`);
+    }
+  }
+
+  raycaster.prewarmSectorCaches(arena.ceilingTint, arena.ceilings, arena.grid, arena.width, arena.height, arena.floorTexId);
+  raycaster.renderFrame(
+    ctx,
+    assets,
+    arena.grid,
+    arena.elevations,
+    arena.ceilings,
+    arena.width,
+    arena.height,
+    arena.floorTexId,
+    arena.ceilingTint,
+    17.0,
+    14.5,
+    0,
+    -Math.PI / 2,
+    0,
+    false,
+    0,
+    0,
+    0,
+    0,
+    [
+      {
+        id: 955,
+        active: true,
+        kind: 'v2',
+        x: 17.0,
+        y: 10.5,
+        z: 0.45,
+        vx: 0,
+        vy: 0,
+        hp: 6200,
+        maxHp: 6200,
+        speed: 6.85,
+        radius: 0.64,
+        state: 'chase',
+        stateTimer: 0.3,
+        hitFlashTimer: 0,
+        animPhase: 1.1,
+        strafeDir: 1,
+        attackCooldown: 0,
+        hasAttackToken: false,
+        koTimer: 0,
+        corpse: false,
+        steerX: 0,
+        steerY: 0,
+        cachedSight: true,
+        shieldHp: 0,
+        shieldMaxHp: 0,
+        shieldTimer: 0,
+        shieldCooldown: 0,
+        shieldPhaseCount: 0,
+        attackPattern: 0,
+      },
+    ],
+    [],
+    [],
+    [],
+    2,
+    0,
+    0,
+    0,
+    false,
+    false,
+    1.0,
+    0.5,
+    false,
+    [],
+    false,
+    0,
+    CLICHE_PENTAGRAMS,
+    0,
+    true
+  );
+
+  // Check golden wing & crimson armor pixels rendered on screen
+  let v2GoldenWingPixels = 0;
+  let v2CrimsonArmorPixels = 0;
+  for (let i = 0; i < W160 * H160; i++) {
+    const r = buf[i * 4];
+    const g = buf[i * 4 + 1];
+    const b = buf[i * 4 + 2];
+    if (r >= 150 && g >= 100 && b < 75 && r >= g) v2GoldenWingPixels++;
+    if (r >= 95 && r > g * 2.0 && r > b * 2.0) v2CrimsonArmorPixels++;
+  }
+  assert.ok(v2GoldenWingPixels >= 24, `Expected V2 golden wing pixels (>=24), got ${v2GoldenWingPixels}`);
+  assert.ok(v2CrimsonArmorPixels >= 24, `Expected V2 crimson armor pixels (>=24), got ${v2CrimsonArmorPixels}`);
 });
 
 

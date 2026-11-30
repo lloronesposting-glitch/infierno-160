@@ -64,7 +64,7 @@ export interface WeaponSpec {
   automatic: boolean;
 }
 
-export type EnemyKind = 'trooper' | 'imp' | 'pinky' | 'baron' | 'cyberdemon' | 'succubus' | 'helllord';
+export type EnemyKind = 'trooper' | 'imp' | 'pinky' | 'baron' | 'cyberdemon' | 'succubus' | 'helllord' | 'v2';
 
 export type EnemyAiState = 'patrol' | 'chase' | 'windup' | 'recover' | 'ko';
 
@@ -99,6 +99,8 @@ export interface Enemy {
   shieldCooldown: number;
   shieldPhaseCount: number;
   attackPattern: number;
+  dashTimer?: number;
+  teleportCooldown?: number;
 }
 
 export type PickupKind =
@@ -235,6 +237,7 @@ export interface HudSnapshot {
   bossShieldTimer: number;
   bosses: BossHudInfo[];
   lustyMode: boolean;
+  v2EasterEgg: boolean;
   showCheatList: boolean;
   debugMode: boolean;
   debugUnlocked: boolean;
@@ -244,6 +247,7 @@ export interface HudSnapshot {
   dlcRound: number;
   dlcEnemiesLeft: number;
   plasmaAxe: boolean;
+  superArmor: boolean;
   boosterChoices: BoosterOption[];
   activeBoosters: string[];
 }

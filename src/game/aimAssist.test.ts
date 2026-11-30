@@ -5,6 +5,7 @@ import {
   applyDamageWithShield,
   canBlockProjectile,
   computeMeleeSlashDamage,
+  computeV2TeleportSpot,
   ensureFreePosition,
   findAutoAimTarget,
   getGroundElevation,
@@ -19,6 +20,7 @@ import {
   PLAYER_HEAD_HEIGHT,
   resolveWeaponFireInput,
   SECRET_CHEAT_LIST,
+  shouldRevealListaEasterEgg,
   stepAimDeviation,
   stepSharedHiveBrain,
   stepSuccubusShield,
@@ -41,17 +43,23 @@ import {
   DASH_IFRAME_GUARD_COOLDOWN,
   extractBossHudList,
   generateBoosterChoices,
+  getBossDamageMultiplier,
+  getBossMaxHp,
   getClicheBoosterChoiceCount,
+  CLICHE_MAX_ROUND,
   getClicheBossCooldownMultiplier,
   getClicheBossDamageMultiplier,
   HELLLORD_MAX_HP,
   isClicheBoosterRound,
   isClicheBossRound,
+  isClicheFinalRound,
   isClicheHellRound,
   RARITY_META,
   shouldUnlockDebugOnBossKill,
   shouldUnlockPlasmaAxeOnRoundClear,
+  shouldUnlockSuperArmor,
   SUCCUBUS_MAX_HP,
+  V2_MAX_HP,
 } from './dlcChicle';
 import { HELL_ARENA_SECTOR, SECTORS } from './maps';
 import { Enemy, EnemyKind, HALF_FOV } from './types';
@@ -270,6 +278,7 @@ test('Alpine passes keep start clear, Arena 3 spawns Cyberdemon boss, and dash+a
     cyberdemon: 0.68,
     succubus: 0.62,
     helllord: 0.72,
+    v2: 0.64,
   };
 
   for (const sector of SECTORS) {
@@ -772,14 +781,15 @@ test('DLC Cliche Survivor Hell arena pentagrams, R5/10/15/20 boss schedule, 5 vs
   assert.equal(stackedAmmo.shells, 440);
   assert.equal(stackedAmmo.cells, 770);
 
-  // Nerfed rarity tiers scale weapon damage conservatively (4, 7, 11, 16, 22) and Mythic stays ultra-rare
-  assert.equal(RARITY_META.comun.dmgBonusPct, 4);
-  assert.equal(RARITY_META.raro.dmgBonusPct, 7);
-  assert.equal(RARITY_META.epico.dmgBonusPct, 11);
-  assert.equal(RARITY_META.legendario.dmgBonusPct, 16);
-  assert.equal(RARITY_META.mitico.dmgBonusPct, 22);
+  // +6% buffed rarity tiers scale weapon damage (10, 13, 17, 22, 28) and Mythic i-frames (0.22s)
+  assert.equal(RARITY_META.comun.dmgBonusPct, 10);
+  assert.equal(RARITY_META.raro.dmgBonusPct, 13);
+  assert.equal(RARITY_META.epico.dmgBonusPct, 17);
+  assert.equal(RARITY_META.legendario.dmgBonusPct, 22);
+  assert.equal(RARITY_META.mitico.dmgBonusPct, 28);
   assert.ok(RARITY_META.mitico.weight <= 5, 'Mythic dash i-frame tier must stay ultra-rare');
-  assert.ok(DASH_IFRAME_DURATION <= 0.18 && DASH_IFRAME_GUARD_COOLDOWN >= 0.6);
+  assert.equal(DASH_IFRAME_DURATION, 0.22);
+  assert.ok(DASH_IFRAME_GUARD_COOLDOWN >= 0.6);
 
   // Deterministic choice generation: 5 choices on boss rounds, 3 choices on normal rounds
   let mods = createDefaultDlcModifiers();
@@ -799,7 +809,7 @@ test('DLC Cliche Survivor Hell arena pentagrams, R5/10/15/20 boss schedule, 5 vs
   // offers ammo_pack and dash_max options when dashMaxPct < 2.0, and stops offering dash_max once capped at 200%.
   let sawAmmoPack = false;
   let sawDashMax = false;
-  for (let round = 1; round <= 50; round++) {
+  for (let round = 1; round <= 24; round++) {
     const arenaChoices = generateBoosterChoices(mods, [true, true, true, true, true, true], round, detRng);
     assert.equal(arenaChoices.length, round % 5 === 0 ? 5 : 3);
     for (const opt of arenaChoices) {
@@ -818,7 +828,7 @@ test('DLC Cliche Survivor Hell arena pentagrams, R5/10/15/20 boss schedule, 5 vs
   assert.equal(sawDashMax, true, 'Booster pool must surface dash_max percentage options');
 
   const cappedMods: typeof mods = { ...createDefaultDlcModifiers(), dashMaxPct: 2.0 };
-  for (let round = 1; round <= 40; round++) {
+  for (let round = 1; round <= 24; round++) {
     const postCapChoices = generateBoosterChoices(cappedMods, [true, true, true, true, true, false], round, detRng);
     for (const opt of postCapChoices) {
       assert.notEqual(opt.kind, 'dash_max', 'dash_max must stop spawning once capped at 200%');
@@ -834,14 +844,14 @@ test('DLC Cliche Survivor Hell arena pentagrams, R5/10/15/20 boss schedule, 5 vs
   mods = applyBoosterToModifiers(mods, {
     id: 'dmg_1_raro',
     rarity: 'raro',
-    title: 'PISTOLA +7% DAÑO',
+    title: 'PISTOLA +13% DAÑO',
     description: '',
-    statTag: '+7% DAÑO',
+    statTag: '+13% DAÑO',
     kind: 'weapon_dmg',
     weaponId: 1,
-    value: 0.07,
+    value: 0.13,
   });
-  assert.equal(mods.weaponDamageMult[1], 1.07);
+  assert.equal(mods.weaponDamageMult[1], 1.13);
 
   mods = applyBoosterToModifiers(mods, {
     id: 'axe_parry',
@@ -855,43 +865,43 @@ test('DLC Cliche Survivor Hell arena pentagrams, R5/10/15/20 boss schedule, 5 vs
   assert.equal(mods.baseAxeParry, true);
 
   mods = applyBoosterToModifiers(mods, {
-    id: 'dash_speed_3',
+    id: 'dash_speed_9',
     rarity: 'comun',
-    title: '+3% VEL',
+    title: '+9% VEL',
     description: '',
-    statTag: '+3%',
+    statTag: '+9%',
     kind: 'dash_speed',
-    value: 0.03,
+    value: 0.09,
   });
   mods = applyBoosterToModifiers(mods, {
-    id: 'dash_dist_3',
+    id: 'dash_dist_9',
     rarity: 'comun',
-    title: '+3% DIST',
+    title: '+9% DIST',
     description: '',
-    statTag: '+3%',
+    statTag: '+9%',
     kind: 'dash_dist',
-    value: 0.03,
+    value: 0.09,
   });
   mods = applyBoosterToModifiers(mods, {
-    id: 'dash_max_epico_25',
+    id: 'dash_max_epico_31',
     rarity: 'epico',
-    title: 'RESERVA DASH +25%',
+    title: 'RESERVA DASH +31%',
     description: '',
-    statTag: '+25% DASH MÁX.',
+    statTag: '+31% DASH MÁX.',
     kind: 'dash_max',
-    value: 0.25,
+    value: 0.31,
   });
-  assert.equal(mods.dashMaxPct, 1.25);
+  assert.equal(mods.dashMaxPct, 1.31);
   // Stacking multiple dash_max boosters caps strictly at 2.0 (200%)
   for (let k = 0; k < 5; k++) {
     mods = applyBoosterToModifiers(mods, {
-      id: 'dash_max_mitico_50',
+      id: 'dash_max_mitico_56',
       rarity: 'mitico',
-      title: 'RESERVA DASH +50%',
+      title: 'RESERVA DASH +56%',
       description: '',
-      statTag: '+50% DASH MÁX.',
+      statTag: '+56% DASH MÁX.',
       kind: 'dash_max',
-      value: 0.5,
+      value: 0.56,
     });
   }
   assert.equal(mods.dashMaxPct, 2.0, 'dashMaxPct must clamp strictly at 200% (2.0)');
@@ -901,12 +911,12 @@ test('DLC Cliche Survivor Hell arena pentagrams, R5/10/15/20 boss schedule, 5 vs
     rarity: 'mitico',
     title: 'ESQUIVA FANTASMA',
     description: '',
-    statTag: '0.16s I-FRAMES',
+    statTag: '0.22s I-FRAMES',
     kind: 'dash_iframes',
     value: DASH_IFRAME_DURATION,
   });
-  assert.equal(mods.dashSpeedMult, 1.03);
-  assert.equal(mods.dashDurationMult, 1.03);
+  assert.equal(mods.dashSpeedMult, 1.09);
+  assert.equal(mods.dashDurationMult, 1.09);
   assert.equal(mods.dashIframes, true);
 
   // Secret 'all' booster application equips ALL offered boosters simultaneously
@@ -1032,7 +1042,7 @@ test('Helllord Round 20 Final Boss Hive AI winds up close-range claw attack and 
   assert.ok(helllordFar.attackPattern === 0 || helllordFar.attackPattern === 2, 'Ranged Helllord winds up fireball or infernal storm');
 });
 
-test('Cliche Boss rounds 5/10/15/20 spawn zero normal escorts, R15 nerfs damage by 60% and fire rate, R20 nerfs Helllord HP, and R15 shows dual boss HUD bars', () => {
+test('Cliche Boss rounds 5/10/15/20 spawn zero normal escorts, R15 nerfs damage by 60% and fire rate, R5/R10/R20 are buffed, and R15 shows dual boss HUD bars', () => {
   const w5 = buildClicheWave(5).spawns;
   assert.deepEqual(w5.map((s) => s.kind), ['cyberdemon'], 'Round 5 spawns ONLY Cyberdemon');
 
@@ -1049,12 +1059,13 @@ test('Cliche Boss rounds 5/10/15/20 spawn zero normal escorts, R15 nerfs damage 
   const w20 = buildClicheWave(20).spawns;
   assert.deepEqual(w20.map((s) => s.kind), ['helllord'], 'Round 20 spawns ONLY Helllord');
 
-  assert.equal(HELLLORD_MAX_HP, 4200, 'Helllord final boss HP should be nerfed to 4200');
-  assert.equal(getClicheBossDamageMultiplier(true, 15), 0.4, 'Round 15 bosses deal 60% less damage (0.4x)');
-  assert.equal(getClicheBossCooldownMultiplier(true, 15), 1.9, 'Round 15 bosses shoot less frequently (1.9x cooldown)');
-  assert.equal(getClicheBossDamageMultiplier(true, 5), 1);
-  assert.equal(getClicheBossDamageMultiplier(true, 10), 1);
-  assert.equal(getClicheBossDamageMultiplier(true, 20), 1);
+  assert.equal(HELLLORD_MAX_HP, 4200, 'Base Helllord constant remains 4200 while R20 boss scales up to 6400');
+  assert.equal(getBossMaxHp('helllord', true, 20), 6400, 'Round 20 Helllord boss HP buffed to 6400');
+  assert.equal(getClicheBossDamageMultiplier(true, 15), 0.4, 'Round 15 bosses stay untouched at 0.4x damage');
+  assert.equal(getClicheBossCooldownMultiplier(true, 15), 1.9, 'Round 15 bosses stay untouched at 1.9x cooldown');
+  assert.equal(getClicheBossDamageMultiplier(true, 5), 1.25);
+  assert.equal(getClicheBossDamageMultiplier(true, 10), 1.28);
+  assert.equal(getClicheBossDamageMultiplier(true, 20), 1.32);
 
   const dualBosses = [
     makeEnemy({
@@ -1090,6 +1101,133 @@ test('Cliche Boss rounds 5/10/15/20 spawn zero normal escorts, R15 nerfs damage 
   assert.equal(hudList[0].kind, 'cyberdemon');
   assert.equal(hudList[1].kind, 'succubus');
   assert.equal(hudList[1].shieldHp, 500);
+});
+
+test('Super Armor unlocks at Round 5 with 200 cap and 50/50 split (no phantom damage), while Round 25 V2 ends Cliche Survivor (no Round 26) and v2 cheat triggers in Normal Mode', () => {
+  // Base armor: 50/50 split (6 damage -> 3 HP, 3 armor, 0 phantom)
+  const baseDmg = applyDamageWithArmor(100, 50, 6, false);
+  assert.equal(baseDmg.hpDamage, 3);
+  assert.equal(baseDmg.absorbed, 3);
+  assert.equal(baseDmg.phantomSaved, 0);
+  assert.equal(baseDmg.hp, 97);
+  assert.equal(baseDmg.armor, 47);
+
+  // Nerfed Super Armor: cap 200, same 50/50 split with zero phantom damage
+  const superDmg = applyDamageWithArmor(100, 200, 6, true);
+  assert.equal(superDmg.hpDamage, 3);
+  assert.equal(superDmg.absorbed, 3);
+  assert.equal(superDmg.phantomSaved, 0);
+  assert.equal(superDmg.hp, 97);
+  assert.equal(superDmg.armor, 197);
+
+  // Super Armor unlocks starting Round 5 only in DLC mode
+  assert.equal(shouldUnlockSuperArmor(true, 4), false);
+  assert.equal(shouldUnlockSuperArmor(true, 5), true);
+  assert.equal(shouldUnlockSuperArmor(true, 25), true);
+  assert.equal(shouldUnlockSuperArmor(false, 5), false);
+
+  // Normal mode Cyberdemon & Succubus base constants preserved, R5/R10/R20/R25 buffed, R15 untouched
+  assert.equal(CYBERDEMON_MAX_HP, 2600);
+  assert.equal(SUCCUBUS_MAX_HP, 3800);
+  assert.equal(getBossMaxHp('cyberdemon', true, 5), 3600);
+  assert.equal(getBossMaxHp('succubus', true, 10), 5200);
+  assert.equal(getBossMaxHp('cyberdemon', true, 15), 2600);
+  assert.equal(getBossMaxHp('succubus', true, 15), 3800);
+  assert.equal(getBossMaxHp('helllord', true, 20), 6400);
+  assert.equal(getBossMaxHp('v2', true, 25), 9200);
+  assert.equal(getClicheBossDamageMultiplier(true, 5), 1.25);
+  assert.equal(getClicheBossDamageMultiplier(true, 10), 1.28);
+  assert.equal(getClicheBossDamageMultiplier(true, 15), 0.4);
+  assert.equal(getClicheBossDamageMultiplier(true, 20), 1.32);
+  assert.equal(getClicheBossDamageMultiplier(true, 25), 1.35);
+  assert.equal(getClicheBossCooldownMultiplier(true, 5), 0.85);
+  assert.equal(getClicheBossCooldownMultiplier(true, 10), 0.84);
+  assert.equal(getClicheBossCooldownMultiplier(true, 15), 1.9);
+  assert.equal(getClicheBossCooldownMultiplier(true, 20), 0.82);
+  assert.equal(getClicheBossCooldownMultiplier(true, 25), 0.78);
+
+  // Round 25 spawns ONLY V2, ends the run with NO Round 26, and keeps Hell aesthetic exclusively at Round 20
+  assert.equal(CLICHE_MAX_ROUND, 25);
+  assert.equal(V2_MAX_HP, 7200);
+  const w25 = buildClicheWave(25);
+  assert.deepEqual(w25.spawns.map((s) => s.kind), ['v2']);
+  assert.equal(isClicheFinalRound(25), true);
+  assert.equal(isClicheFinalRound(24), false);
+  assert.equal(isClicheBoosterRound(25), false, 'Round 25 must NOT offer Round 26 booster screen');
+  assert.equal(isClicheHellRound(25), false, 'Hell aesthetic stays strictly on Round 20');
+  assert.equal(isClicheHellRound(20), true);
+
+  // Normal mode cheat code "v2" matches properly
+  assert.deepEqual(matchSecretCheatCode('xyzv2'), { type: 'v2' });
+
+  // V2 Hive AI behaves as an ultra-fast aerial boss with fast windup and valid TP-dash flanking
+  const w = 16;
+  const h = 16;
+  const grid = new Array(w * h).fill(0);
+  for (let x = 0; x < w; x++) {
+    grid[x] = 1;
+    grid[(h - 1) * w + x] = 1;
+  }
+  for (let y = 0; y < h; y++) {
+    grid[y * w] = 1;
+    grid[y * w + (w - 1)] = 1;
+  }
+  const v2Enemy = makeEnemy({
+    id: 950,
+    kind: 'v2',
+    x: 4.5,
+    y: 5.5,
+    hp: V2_MAX_HP,
+    maxHp: V2_MAX_HP,
+    speed: 7.4,
+    radius: 0.64,
+    attackCooldown: 0,
+  });
+  const resV2 = stepSharedHiveBrain([v2Enemy], 11.5, 5.5, 0, grid, w, h, 0, 0, 3);
+  assert.equal(resV2.telegraphedKind, 'v2');
+  assert.equal(v2Enemy.state, 'windup');
+  assert.ok(v2Enemy.stateTimer <= 0.21, 'V2 must wind up quickly');
+  assert.ok(Math.hypot(v2Enemy.steerX, v2Enemy.steerY) > 6.5, 'V2 must move at insane speed');
+
+  const tpSpot = computeV2TeleportSpot(4.5, 5.5, 10.5, 8.5, 1, grid, w, h, undefined, 0.64);
+  assert.ok(tpSpot !== null, 'V2 must find a valid open arena flank teleport spot');
+  assert.ok(Math.hypot(tpSpot!.x - 4.5, tpSpot!.y - 5.5) >= 2.2, 'TP spot must relocate V2 meaningfully');
+
+  // Base axe weaponId 0 damage boosters propagate cleanly to Hacha de Plasma / Espada Roja (slot 5)
+  const baseMods = createDefaultDlcModifiers();
+  const upgradedAxe = applyBoosterToModifiers(baseMods, {
+    id: 'dmg_0_raro',
+    rarity: 'raro',
+    title: 'HACHA +13% DAÑO',
+    description: 'test',
+    statTag: '+13% DAÑO',
+    kind: 'weapon_dmg',
+    weaponId: 0,
+    value: 0.13,
+  });
+  assert.equal(upgradedAxe.weaponDamageMult[0], 1.13);
+  assert.equal(upgradedAxe.weaponDamageMult[5], 1.13);
+});
+
+test('Normal Mode buffs Cyberdemon & Lusty +30% in HP and damage, and clean V2 defeat reveals lista Easter Egg', () => {
+  // Normal Mode (+30% HP and +30% damage) vs Cliche Survivor DLC
+  assert.equal(getBossMaxHp('cyberdemon', false), Math.round(CYBERDEMON_MAX_HP * 1.3));
+  assert.equal(getBossMaxHp('succubus', false), Math.round(SUCCUBUS_MAX_HP * 1.3));
+  assert.equal(getBossMaxHp('cyberdemon', true), CYBERDEMON_MAX_HP);
+  assert.equal(getBossMaxHp('succubus', true), SUCCUBUS_MAX_HP);
+
+  assert.equal(getBossDamageMultiplier('cyberdemon', false, 1), 1.3);
+  assert.equal(getBossDamageMultiplier('succubus', false, 1), 1.3);
+  assert.equal(getBossDamageMultiplier('v2', false, 1), 1);
+  assert.equal(getBossDamageMultiplier('cyberdemon', true, 15), 0.4);
+  assert.equal(getBossDamageMultiplier('succubus', true, 10), 1.28);
+
+  // Clean Normal Mode V2 kill (no todo/dios/debug) reveals "lista" Easter Egg
+  assert.equal(shouldRevealListaEasterEgg('v2', false, false), true);
+  assert.equal(shouldRevealListaEasterEgg('v2', false, true), false);
+  assert.equal(shouldRevealListaEasterEgg('v2', true, false), false);
+  assert.equal(shouldRevealListaEasterEgg('cyberdemon', false, false), false);
+  assert.equal(shouldRevealListaEasterEgg('succubus', false, false), false);
 });
 
 

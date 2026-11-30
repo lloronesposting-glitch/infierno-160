@@ -3,6 +3,7 @@ import {
   applyDamageWithShield,
   canBlockProjectile,
   computeMeleeSlashDamage,
+  computeV2TeleportSpot,
   ensureFreePosition,
   findAutoAimTarget,
   getGroundElevation,
@@ -16,6 +17,7 @@ import {
   normalizeAngle,
   resolveWeaponFireInput,
   SecretCheatAction,
+  shouldRevealListaEasterEgg,
   stepAimDeviation,
   stepSharedHiveBrain,
   stepSuccubusShield,
@@ -33,20 +35,22 @@ import {
   CLICHE_PENTAGRAMS,
   collectBoosterAmmoGain,
   createDefaultDlcModifiers,
-  CYBERDEMON_MAX_HP,
   DASH_IFRAME_DURATION,
   DASH_IFRAME_GUARD_COOLDOWN,
   extractBossHudList,
   generateBoosterChoices,
+  getBossDamageMultiplier,
+  getBossMaxHp,
   getClicheBossCooldownMultiplier,
-  getClicheBossDamageMultiplier,
   HELLLORD_MAX_HP,
   isClicheBoosterRound,
+  isClicheFinalRound,
   isClicheHellRound,
   RARITY_META,
   shouldUnlockDebugOnBossKill,
   shouldUnlockPlasmaAxeOnRoundClear,
-  SUCCUBUS_MAX_HP,
+  shouldUnlockSuperArmor,
+  V2_MAX_HP,
 } from './dlcChicle';
 import { HELL_ARENA_SECTOR, SECTORS } from './maps';
 import { DoomRaycaster, MAX_RENDER_DIST } from './raycaster';
@@ -129,6 +133,7 @@ export class DoomGameEngine {
   private maxHp = 100;
   private armor = 50;
   private maxArmor = 100;
+  private superArmor = false;
   private weapon: WeaponId = 2;
   private unlockedWeapons: [boolean, boolean, boolean, boolean, boolean, boolean] = [
     true,
@@ -203,6 +208,9 @@ export class DoomGameEngine {
   private godMode = false;
   private flyMode = false;
   private lustyMode = false;
+  private v2Mode = false;
+  private usedRunCheats = false;
+  private v2EasterEgg = false;
   private showCheatList = false;
   private cheatBuffer = '';
   private currentRenderRes = RENDER_W;
@@ -329,6 +337,8 @@ export class DoomGameEngine {
       }
       const keepSword = Boolean(opts.preserveCheats && this.unlockedWeapons[5]);
       this.hp = 100;
+      this.superArmor = false;
+      this.maxArmor = 100;
       this.armor = opts.preserveCheats && this.godMode ? 100 : 50;
       if (opts.dlcArena) {
         this.weapon = 2;
@@ -470,6 +480,10 @@ export class DoomGameEngine {
     }
     this.dlcMode = false;
     this.dlcRound = 0;
+    this.v2EasterEgg = false;
+    this.usedRunCheats = Boolean(
+      this.debugMode || (preserveCheats && (this.godMode || this.flyMode || this.unlockedWeapons[5]))
+    );
     this.dlcMods = createDefaultDlcModifiers();
     this.boosterChoices = [];
     this.activeBoosters = [];
@@ -518,7 +532,7 @@ export class DoomGameEngine {
     this.activeBoosters = [...this.activeBoosters, `${RARITY_META[chosen.rarity].label} · ${chosen.title}`];
     this.boosterChoices = [];
     this.hp = Math.min(this.maxHp, this.hp + 15);
-    this.armor = Math.min(this.maxArmor, this.armor + 10);
+    this.armor = Math.min(this.maxArmor, this.armor + (this.superArmor ? 20 : 10));
     this.ammo = addUncappedAmmo(this.ammo, {
       bullets: 18 + ammoGain.bullets,
       shells: 6 + ammoGain.shells,
@@ -541,7 +555,7 @@ export class DoomGameEngine {
     this.activeBoosters = [...this.activeBoosters, ...pickedLabels];
     this.boosterChoices = [];
     this.hp = Math.min(this.maxHp, this.hp + 15);
-    this.armor = Math.min(this.maxArmor, this.armor + 10);
+    this.armor = Math.min(this.maxArmor, this.armor + (this.superArmor ? 20 : 10));
     this.ammo = addUncappedAmmo(this.ammo, {
       bullets: 18 + ammoGain.bullets,
       shells: 6 + ammoGain.shells,
@@ -576,6 +590,13 @@ export class DoomGameEngine {
         y: b.y,
         z: getGroundElevation(this.sector.elevations, this.sector.width, this.sector.height, b.x, b.y),
       }));
+    }
+    if (shouldUnlockSuperArmor(this.dlcMode, round)) {
+      if (!this.superArmor) {
+        this.superArmor = true;
+        this.maxArmor = 200;
+        this.armor = 200;
+      }
     }
     const wave = buildClicheWave(round, CLICHE_PENTAGRAMS);
     this.enemies = wave.spawns.map((sp, idx) => this.createEnemy(round * 100 + idx + 1, sp.kind, sp.x, sp.y));
@@ -619,6 +640,8 @@ export class DoomGameEngine {
     audio.stopMusic();
     this.dlcMode = false;
     this.dlcRound = 0;
+    this.superArmor = false;
+    this.maxArmor = 100;
     this.boosterChoices = [];
     this.activeBoosters = [];
     this.loadSector(0, true);
@@ -689,9 +712,16 @@ export class DoomGameEngine {
     audio.unlock();
     switch (action.type) {
       case 'debug':
+        this.usedRunCheats = true;
         this.activateDebugMode();
         break;
       case 'level': {
+        if (this.dlcMode) {
+          this.bannerText = 'CHEATS DE NIVEL DESACTIVADOS EN CLICHE SURVIVOR';
+          this.bannerTimer = 2.6;
+          this.emitHud(true);
+          return;
+        }
         audio.playDebugUnlock();
         this.beginSectorLoad(action.sectorIndex, {
           isNewGame: true,
@@ -703,6 +733,7 @@ export class DoomGameEngine {
         break;
       }
       case 'god':
+        this.usedRunCheats = true;
         this.godMode = !this.godMode;
         if (this.godMode) {
           this.hp = this.maxHp;
@@ -714,6 +745,7 @@ export class DoomGameEngine {
         this.emitHud();
         break;
       case 'arsenal': {
+        this.usedRunCheats = true;
         const keepSword = this.unlockedWeapons[5];
         this.unlockedWeapons = [true, true, true, true, true, keepSword];
         this.ammo = this.dlcMode
@@ -729,6 +761,7 @@ export class DoomGameEngine {
         break;
       }
       case 'fly':
+        this.usedRunCheats = true;
         this.flyMode = !this.flyMode;
         if (this.flyMode) {
           this.moveState.vz = 0;
@@ -742,6 +775,7 @@ export class DoomGameEngine {
         this.emitHud();
         break;
       case 'killall': {
+        this.usedRunCheats = true;
         let eliminated = 0;
         for (const e of this.enemies) {
           if (e.active && !e.corpse && e.hp > 0) {
@@ -766,6 +800,9 @@ export class DoomGameEngine {
           return;
         }
         this.lustyMode = !this.lustyMode;
+        if (this.lustyMode) {
+          this.v2Mode = false;
+        }
         if (this.sector.exitRequiresBoss && this.bossEnemy && !this.bossEnemy.corpse && this.bossEnemy.hp > 0) {
           const old = this.bossEnemy;
           const hpRatio = Math.max(0.1, old.hp / Math.max(1, old.maxHp));
@@ -787,7 +824,44 @@ export class DoomGameEngine {
         this.emitHud(true);
         break;
       }
+      case 'v2': {
+        if (this.dlcMode) {
+          this.bannerText = 'CÓDIGO V2 SOLO EN MODO CLÁSICO (O RONDA 25)';
+          this.bannerTimer = 2.8;
+          this.emitHud(true);
+          return;
+        }
+        this.v2Mode = !this.v2Mode;
+        if (this.v2Mode) {
+          this.lustyMode = false;
+        }
+        if (this.sector.exitRequiresBoss && this.bossEnemy && !this.bossEnemy.corpse && this.bossEnemy.hp > 0) {
+          const old = this.bossEnemy;
+          const hpRatio = Math.max(0.1, old.hp / Math.max(1, old.maxHp));
+          const nextKind: EnemyKind = this.v2Mode ? 'v2' : 'cyberdemon';
+          const replacement = this.createEnemy(old.id, nextKind, old.x, old.y);
+          replacement.hp = Math.round(replacement.maxHp * hpRatio);
+          replacement.state = 'chase';
+          replacement.attackCooldown = 1.0;
+          const idx = this.enemies.indexOf(old);
+          if (idx >= 0) this.enemies[idx] = replacement;
+          this.bossEnemy = replacement;
+          this.refreshActiveBoss();
+          this.syncRenderResolution();
+          if (this.v2Mode) audio.playTelegraph('v2');
+        }
+        this.bannerText = this.v2Mode
+          ? this.sector.exitRequiresBoss
+            ? 'EASTER EGG · V2 REEMPLAZA AL JEFE DEL SECTOR 5'
+            : 'CÓDIGO V2 ACTIVADO · REEMPLAZARÁ AL JEFE DEL NIVEL 5'
+          : 'V2 DESACTIVADO · CYBERDEMON RESTAURADO';
+        this.bannerTimer = 3.0;
+        audio.playDebugUnlock();
+        this.emitHud(true);
+        break;
+      }
       case 'secretSword':
+        this.usedRunCheats = true;
         this.unlockedWeapons[5] = true;
         this.weapon = 5;
         this.weaponRecoilY = 8;
@@ -858,10 +932,12 @@ export class DoomGameEngine {
     let bestScore = -1;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
-      const isBoss = e.kind === 'cyberdemon' || e.kind === 'succubus' || e.kind === 'helllord';
+      const isBoss =
+        e.kind === 'cyberdemon' || e.kind === 'succubus' || e.kind === 'helllord' || e.kind === 'v2';
       if (!isBoss) continue;
       const alive = e.active && !e.corpse && e.hp > 0 ? 10 : 0;
-      const kindPrio = e.kind === 'helllord' ? 3 : e.kind === 'succubus' ? 2 : 1;
+      const kindPrio =
+        e.kind === 'v2' ? 4 : e.kind === 'helllord' ? 3 : e.kind === 'succubus' ? 2 : 1;
       const score = alive + kindPrio;
       if (score > bestScore) {
         bestScore = score;
@@ -878,13 +954,15 @@ export class DoomGameEngine {
       for (let i = 0; i < this.enemies.length; i++) {
         const e = this.enemies[i];
         if (!e.active || e.corpse || e.hp <= 0) continue;
-        if (e.kind === 'succubus' || e.kind === 'helllord') {
+        if (e.kind === 'v2') {
+          hasDlcHiResBoss = true;
+        } else if (e.kind === 'succubus' || e.kind === 'helllord') {
           if (this.dlcMode) hasDlcHiResBoss = true;
           else hasCampaignSuccubus = true;
         }
       }
     }
-    // Campaign Lusty Easter Egg preserves 256x256; Cliche Survivor bosses use crisp 160x160 for ultra-smooth 60 FPS
+    // Campaign Lusty Easter Egg preserves 256x256; Cliche Survivor bosses & V2 use crisp 160x160 for ultra-smooth 60 FPS
     const targetRes = hasCampaignSuccubus ? 256 : hasDlcHiResBoss ? 160 : RENDER_W;
     if (targetRes !== this.currentRenderRes) {
       this.currentRenderRes = targetRes;
@@ -957,7 +1035,14 @@ export class DoomGameEngine {
     this.lockedTargetZ = null;
 
     this.enemies = this.sector.enemies.map((e, i) => {
-      const resolvedKind: EnemyKind = this.lustyMode && e.kind === 'cyberdemon' ? 'succubus' : e.kind;
+      const resolvedKind: EnemyKind =
+        !this.dlcMode && e.kind === 'cyberdemon'
+          ? this.v2Mode
+            ? 'v2'
+            : this.lustyMode
+            ? 'succubus'
+            : e.kind
+          : e.kind;
       return this.createEnemy(i + 1, resolvedKind, e.x, e.y);
     });
     this.refreshActiveBoss();
@@ -1003,9 +1088,10 @@ export class DoomGameEngine {
       imp: { hp: 75, speed: 3.6, radius: 0.34 },
       pinky: { hp: 110, speed: 5.2, radius: 0.38 },
       baron: { hp: 230, speed: 2.7, radius: 0.44 },
-      cyberdemon: { hp: CYBERDEMON_MAX_HP, speed: 4.15, radius: 0.68 },
-      succubus: { hp: SUCCUBUS_MAX_HP, speed: 4.75, radius: 0.62 },
-      helllord: { hp: HELLLORD_MAX_HP, speed: 4.85, radius: 0.72 },
+      cyberdemon: { hp: getBossMaxHp('cyberdemon', this.dlcMode, this.dlcRound), speed: 4.15, radius: 0.68 },
+      succubus: { hp: getBossMaxHp('succubus', this.dlcMode, this.dlcRound), speed: 4.75, radius: 0.62 },
+      helllord: { hp: getBossMaxHp('helllord', this.dlcMode, this.dlcRound), speed: 4.85, radius: 0.72 },
+      v2: { hp: getBossMaxHp('v2', this.dlcMode, this.dlcRound), speed: 7.4, radius: 0.64 },
     };
     const s = stats[kind];
     const spawnZ = getGroundElevation(this.sector.elevations, this.sector.width, this.sector.height, x, y);
@@ -1058,6 +1144,8 @@ export class DoomGameEngine {
       shieldCooldown: kind === 'succubus' ? 4.0 : 0,
       shieldPhaseCount: 0,
       attackPattern: 0,
+      dashTimer: 0,
+      teleportCooldown: kind === 'v2' ? 1.15 : 0,
     };
   }
 
@@ -1311,8 +1399,8 @@ export class DoomGameEngine {
     if (this.slashWindowTimer > 0) {
       this.slashWindowTimer = Math.max(0, this.slashWindowTimer - dt);
       if (this.weapon === 0 || this.weapon === 5) {
-        if (this.weapon === 0 && (this.debugMode || this.dlcMods.baseAxeParry || this.dlcMods.plasmaAxe)) {
-          this.deflectProjectiles();
+        if (this.debugMode || this.dlcMods.baseAxeParry || this.dlcMods.plasmaAxe) {
+          this.deflectProjectiles(this.dlcMods.baseAxeParry && this.dlcMods.plasmaAxe ? 4.35 : 3.8);
         } else {
           this.blockProjectiles();
         }
@@ -1322,12 +1410,16 @@ export class DoomGameEngine {
           const activeMelee = WEAPON_SPECS[this.weapon];
           const hasPlasmaAxe = this.weapon === 0 && (this.debugMode || this.dlcMods.plasmaAxe);
           const baseMeleeDamage = hasPlasmaAxe && !this.debugMode ? 85 : activeMelee.damage;
-          const dmgMult = this.dlcMods.weaponDamageMult[this.weapon] ?? 1;
+          const dmgMult =
+            this.weapon === 5
+              ? Math.max(this.dlcMods.weaponDamageMult[0] ?? 1, this.dlcMods.weaponDamageMult[5] ?? 1)
+              : this.dlcMods.weaponDamageMult[this.weapon] ?? 1;
           const strikeMult = 1.0;
+          const plasmaReachBonus = hasPlasmaAxe && !this.debugMode ? (this.dlcMods.baseAxeParry ? 0.55 : 0.35) : 0;
           const hitDuringSwing = this.performMeleeStrike(
             Math.round(baseMeleeDamage * dmgMult * strikeMult),
             activeMelee.knockback,
-            (activeMelee.meleeRange ?? 2.75) + (isDashingNow ? 0.55 : 0),
+            (activeMelee.meleeRange ?? 2.75) + plasmaReachBonus + (isDashingNow ? 0.55 : 0),
             isDashingNow
           );
           if (hitDuringSwing) {
@@ -1360,6 +1452,16 @@ export class DoomGameEngine {
         if (e.active && !e.corpse && e.hp > 0) aliveCount++;
       }
       if (aliveCount === 0) {
+        if (isClicheFinalRound(this.dlcRound)) {
+          this.clearInputs();
+          this.exitPointerLock();
+          audio.stopMusic();
+          audio.playExitOpen();
+          this.bannerText = '¡V2 DERROTADO · ARENA CLICHE SURVIVOR COMPLETADA!';
+          this.bannerTimer = 4.0;
+          this.setPhase('victory');
+          return;
+        }
         let roundRewardBanner = '';
         if (shouldUnlockPlasmaAxeOnRoundClear(this.dlcRound, this.dlcMode)) {
           this.dlcMods = {
@@ -1400,7 +1502,12 @@ export class DoomGameEngine {
       if (!bossAlive && this.exitUnlocked && exDist < 1.35) {
         this.advanceSector();
       } else if (bossAlive && exDist < 2.2 && this.bannerTimer <= 0.15) {
-        const bossLabel = this.bossEnemy?.kind === 'succubus' ? 'LA SÚCUBO REINA' : 'EL CYBERDEMON';
+        const bossLabel =
+          this.bossEnemy?.kind === 'v2'
+            ? 'V2'
+            : this.bossEnemy?.kind === 'succubus'
+            ? 'LA SÚCUBO REINA'
+            : 'EL CYBERDEMON';
         this.bannerText = `SALIDA SELLADA · DERROTA A ${bossLabel}`;
         this.bannerTimer = 2.0;
       }
@@ -1431,10 +1538,14 @@ export class DoomGameEngine {
     const zeroCdDebugAxe = this.debugMode && spec.id === 0;
     const hasPlasmaAxe = spec.id === 0 && (this.debugMode || this.dlcMods.plasmaAxe);
     const baseDamage = hasPlasmaAxe && !this.debugMode ? 85 : spec.damage;
-    const scaledDamage = Math.round(baseDamage * (this.dlcMods.weaponDamageMult[spec.id] ?? 1));
+    const dmgMult =
+      spec.id === 5
+        ? Math.max(this.dlcMods.weaponDamageMult[0] ?? 1, this.dlcMods.weaponDamageMult[5] ?? 1)
+        : this.dlcMods.weaponDamageMult[spec.id] ?? 1;
+    const scaledDamage = Math.round(baseDamage * dmgMult);
     this.weaponCooldown = zeroCdDebugAxe
       ? 0
-      : cooldownOverride ?? (hasPlasmaAxe ? 0.26 : spec.cooldown);
+      : cooldownOverride ?? (hasPlasmaAxe ? (this.dlcMods.baseAxeParry ? 0.22 : 0.26) : spec.cooldown);
     this.weaponFireAnim = spec.isMelee
       ? spec.id === 5
         ? 0.20
@@ -1465,15 +1576,16 @@ export class DoomGameEngine {
       this.slashWindowTimer = spec.id === 5 ? 0.16 : zeroCdDebugAxe ? 0.14 : 0.16;
       this.slashHitDone = false;
       this.slashDashEmpowered = isDashSlash;
-      if (spec.id === 0 && (zeroCdDebugAxe || this.dlcMods.baseAxeParry || this.dlcMods.plasmaAxe)) {
-        this.deflectProjectiles();
+      if (this.debugMode || this.dlcMods.baseAxeParry || this.dlcMods.plasmaAxe) {
+        this.deflectProjectiles(this.dlcMods.baseAxeParry && this.dlcMods.plasmaAxe ? 4.35 : 3.8);
       } else {
         this.blockProjectiles();
       }
+      const plasmaReachBonus = hasPlasmaAxe && !this.debugMode ? (this.dlcMods.baseAxeParry ? 0.55 : 0.35) : 0;
       const hitMelee = this.performMeleeStrike(
         scaledDamage,
         spec.knockback,
-        (spec.meleeRange ?? 2.75) + (isDashSlash ? 0.55 : 0),
+        (spec.meleeRange ?? 2.75) + plasmaReachBonus + (isDashSlash ? 0.55 : 0),
         isDashSlash
       );
       if (hitMelee) {
@@ -1557,7 +1669,11 @@ export class DoomGameEngine {
     if (bestEnemy) {
       const nx = (bestEnemy.x - px) / Math.max(0.2, bestDist);
       const ny = (bestEnemy.y - py) / Math.max(0.2, bestDist);
-      const isBoss = bestEnemy.kind === 'cyberdemon' || bestEnemy.kind === 'succubus' || bestEnemy.kind === 'helllord';
+      const isBoss =
+        bestEnemy.kind === 'cyberdemon' ||
+        bestEnemy.kind === 'succubus' ||
+        bestEnemy.kind === 'helllord' ||
+        bestEnemy.kind === 'v2';
       const slashRes = computeMeleeSlashDamage(damage, bestEnemy.hp, isDashSlash, isBoss);
       const finalKb = slashRes.isInstakill ? knockback * 1.8 : isBoss ? knockback * 0.35 : knockback;
       this.damageEnemy(bestEnemy, slashRes.damage, nx * finalKb, ny * finalKb);
@@ -1635,7 +1751,7 @@ export class DoomGameEngine {
     return blocked;
   }
 
-  private deflectProjectiles(): boolean {
+  private deflectProjectiles(maxReach = 3.8): boolean {
     const px = this.moveState.x;
     const py = this.moveState.y;
     const aimAngle = this.lockedTargetAngle ?? this.pAngle;
@@ -1655,7 +1771,8 @@ export class DoomGameEngine {
         py,
         this.pAngle,
         aimAngle,
-        this.lockedTargetZ
+        this.lockedTargetZ,
+        maxReach
       );
       if (!res) continue;
 
@@ -1762,7 +1879,8 @@ export class DoomGameEngine {
       e.hasAttackToken = false;
     }
 
-    const isBoss = e.kind === 'cyberdemon' || e.kind === 'succubus' || e.kind === 'helllord';
+    const isBoss =
+      e.kind === 'cyberdemon' || e.kind === 'succubus' || e.kind === 'helllord' || e.kind === 'v2';
     if (e.hp <= 0) {
       e.hp = 0;
       e.state = 'ko';
@@ -1789,21 +1907,43 @@ export class DoomGameEngine {
         } catch {
           // Ignore storage access errors
         }
-        this.bannerText =
-          e.kind === 'succubus'
-            ? '¡SÚCUBO REINA CAÍDA · MODO DEBUG DESBLOQUEADO!'
-            : '¡CYBERDEMON CAÍDO · MODO DEBUG DESBLOQUEADO!';
-        this.bannerTimer = 3.8;
+        const revealLista = shouldRevealListaEasterEgg(e.kind, this.dlcMode, this.usedRunCheats);
+        if (revealLista) {
+          this.v2EasterEgg = true;
+          this.bannerText = '¡V2 DESTRUIDO! EASTER EGG: ESCRIBE "lista" PARA VER LOS CHEATS';
+          this.bannerTimer = 6.5;
+        } else {
+          this.bannerText =
+            e.kind === 'v2'
+              ? '¡V2 DESTRUIDO · MODO DEBUG DESBLOQUEADO!'
+              : e.kind === 'succubus'
+              ? '¡SÚCUBO REINA CAÍDA · MODO DEBUG DESBLOQUEADO!'
+              : '¡CYBERDEMON CAÍDO · MODO DEBUG DESBLOQUEADO!';
+          this.bannerTimer = 3.8;
+        }
         audio.playExitOpen();
         audio.playDebugUnlock();
+        this.emitHud(true);
       } else if (isBoss && this.dlcMode) {
         this.bannerText =
-          e.kind === 'helllord'
+          e.kind === 'v2'
+            ? '¡V2 DESTRUIDO!'
+            : e.kind === 'helllord'
             ? '¡SEÑOR DEL INFIERNO DERROTADO!'
             : e.kind === 'succubus'
             ? '¡SÚCUBO REINA DERROTADA!'
             : '¡CYBERDEMON DERROTADO!';
         this.bannerTimer = 2.4;
+      } else if (e.kind === 'v2') {
+        if (shouldRevealListaEasterEgg(e.kind, this.dlcMode, this.usedRunCheats)) {
+          this.v2EasterEgg = true;
+          this.bannerText = '¡V2 DESTRUIDO! EASTER EGG: ESCRIBE "lista" PARA VER LOS CHEATS';
+          this.bannerTimer = 6.5;
+        } else {
+          this.bannerText = '¡V2 DERROTADO!';
+          this.bannerTimer = 2.6;
+        }
+        this.emitHud(true);
       }
     }
   }
@@ -1853,7 +1993,7 @@ export class DoomGameEngine {
       }
       return;
     }
-    const res = applyDamageWithArmor(this.hp, this.armor, rawAmount);
+    const res = applyDamageWithArmor(this.hp, this.armor, rawAmount, this.superArmor);
     this.hp = res.hp;
     this.armor = res.armor;
     this.hurtFlash = Math.min(1, this.hurtFlash + 0.65);
@@ -1893,7 +2033,7 @@ export class DoomGameEngine {
             break;
           case 'armor':
             if (this.armor < this.maxArmor) {
-              this.armor = Math.min(this.maxArmor, this.armor + 40);
+              this.armor = Math.min(this.maxArmor, this.armor + (this.superArmor ? 50 : 40));
               picked = true;
             }
             break;
@@ -2011,7 +2151,15 @@ export class DoomGameEngine {
         );
         e.x = kRes.x;
         e.y = kRes.y;
-        e.z = getGroundElevation(this.sector.elevations, this.sector.width, this.sector.height, e.x, e.y);
+        const kGroundZ = getGroundElevation(this.sector.elevations, this.sector.width, this.sector.height, e.x, e.y);
+        e.z =
+          e.kind === 'succubus'
+            ? kGroundZ + 0.46 + Math.sin(e.animPhase * 0.72) * 0.28
+            : e.kind === 'v2'
+            ? kGroundZ + 0.36 + Math.sin(e.animPhase * 1.25) * 0.16
+            : e.kind === 'helllord'
+            ? kGroundZ + 0.42 + Math.sin(e.animPhase * 1.1) * 0.16
+            : kGroundZ;
         e.vx *= Math.exp(-9 * dt);
         e.vy *= Math.exp(-9 * dt);
       }
@@ -2019,16 +2167,30 @@ export class DoomGameEngine {
       const dx = px - e.x;
       const dy = py - e.y;
       const distSq = dx * dx + dy * dy;
-      const isBoss = e.kind === 'cyberdemon' || e.kind === 'succubus' || e.kind === 'helllord';
+      const isBoss =
+        e.kind === 'cyberdemon' || e.kind === 'succubus' || e.kind === 'helllord' || e.kind === 'v2';
       if (!isBoss && distSq > normalSleepDistSq) {
         // Beyond MAX_ACTIVE_WORLD_DIST nothing exists: zero thinking, collision, or animation work
         continue;
       }
 
-      if (e.kind === 'succubus') {
-        e.animPhase += dt * 7.8;
+      if (e.kind === 'v2') {
+        e.animPhase += dt * 11.5;
+        if ((e.dashTimer ?? 0) > 0) {
+          e.dashTimer = Math.max(0, (e.dashTimer ?? 0) - dt);
+        }
+        if ((e.teleportCooldown ?? 0) > 0) {
+          e.teleportCooldown = Math.max(0, (e.teleportCooldown ?? 0) - dt);
+        }
         const groundZ = getGroundElevation(this.sector.elevations, this.sector.width, this.sector.height, e.x, e.y);
-        e.z = groundZ + 0.28 + Math.sin(e.animPhase * 1.15) * 0.14;
+        e.z = groundZ + 0.38 + Math.sin(e.animPhase * 1.25) * 0.16;
+        if (e.state === 'chase' && (e.teleportCooldown ?? 0) <= 0 && e.cachedSight && distSq < 18 * 18) {
+          this.triggerV2TeleportDash(e, px, py);
+        }
+      } else if (e.kind === 'succubus') {
+        e.animPhase += dt * 9.8;
+        const groundZ = getGroundElevation(this.sector.elevations, this.sector.width, this.sector.height, e.x, e.y);
+        e.z = groundZ + 0.46 + Math.sin(e.animPhase * 0.72) * 0.28;
         const shieldStep = stepSuccubusShield(e, dt);
         if (shieldStep.event === 'activated') {
           this.bannerText = '¡BARRERA ABISAL ACTIVA · RÓMPELA!';
@@ -2059,10 +2221,10 @@ export class DoomGameEngine {
           const enragedBoss = isBoss && e.hp <= e.maxHp * 0.5;
           const cdMult = isBoss ? getClicheBossCooldownMultiplier(this.dlcMode, this.dlcRound) : 1;
           e.stateTimer =
-            e.kind === 'helllord'
-              ? enragedBoss
-                ? 0.28
-                : 0.36
+            e.kind === 'v2'
+              ? (enragedBoss ? 0.12 : 0.16) * cdMult
+              : e.kind === 'helllord'
+              ? (enragedBoss ? 0.28 : 0.36) * cdMult
               : e.kind === 'succubus'
               ? (enragedBoss ? 0.22 : 0.28) * cdMult
               : isBoss
@@ -2071,10 +2233,10 @@ export class DoomGameEngine {
               ? 0.45
               : 0.55;
           e.attackCooldown =
-            e.kind === 'helllord'
-              ? enragedBoss
-                ? 1.05
-                : 1.35
+            e.kind === 'v2'
+              ? (enragedBoss ? 0.42 : 0.62) * cdMult
+              : e.kind === 'helllord'
+              ? (enragedBoss ? 1.05 : 1.35) * cdMult
               : e.kind === 'succubus'
               ? (enragedBoss ? 0.85 : 1.1) * cdMult
               : isBoss
@@ -2121,15 +2283,17 @@ export class DoomGameEngine {
           this.sector.width,
           this.sector.height,
           this.sector.elevations,
-          e.kind === 'succubus' || e.kind === 'helllord' ? moveGroundZ : e.z,
+          e.kind === 'succubus' || e.kind === 'helllord' || e.kind === 'v2' ? moveGroundZ : e.z,
           0.42
         );
         if (res.collided) e.strafeDir *= -1;
         e.x = res.x;
         e.y = res.y;
         const nextGroundZ = getGroundElevation(this.sector.elevations, this.sector.width, this.sector.height, e.x, e.y);
-        if (e.kind === 'succubus') {
-          e.z = nextGroundZ + 0.28 + Math.sin(e.animPhase * 1.15) * 0.14;
+        if (e.kind === 'v2') {
+          e.z = nextGroundZ + 0.36 + Math.sin(e.animPhase * 1.25) * 0.16;
+        } else if (e.kind === 'succubus') {
+          e.z = nextGroundZ + 0.46 + Math.sin(e.animPhase * 0.72) * 0.28;
         } else if (e.kind === 'helllord') {
           e.z = nextGroundZ + 0.42 + Math.sin(e.animPhase * 1.1) * 0.16;
         } else {
@@ -2138,6 +2302,48 @@ export class DoomGameEngine {
         }
       }
     }
+  }
+
+  private triggerV2TeleportDash(e: Enemy, playerX: number, playerY: number, force = false) {
+    if (!force && (e.teleportCooldown ?? 0) > 0) return;
+    const enraged = e.hp <= e.maxHp * 0.5;
+    const spot = computeV2TeleportSpot(
+      e.x,
+      e.y,
+      playerX,
+      playerY,
+      e.strafeDir,
+      this.sector.grid,
+      this.sector.width,
+      this.sector.height,
+      this.sector.elevations,
+      e.radius
+    );
+    if (!spot) {
+      const dx = playerX - e.x;
+      const dy = playerY - e.y;
+      const d = Math.max(0.01, Math.hypot(dx, dy));
+      e.dashTimer = 0.28;
+      e.vx = (-dy / d) * e.strafeDir * 14.5;
+      e.vy = (dx / d) * e.strafeDir * 14.5;
+      e.teleportCooldown = enraged ? 0.9 : 1.35;
+      return;
+    }
+    e.x = spot.x;
+    e.y = spot.y;
+    e.z = spot.z + 0.42;
+    e.strafeDir *= -1;
+    const dx = playerX - e.x;
+    const dy = playerY - e.y;
+    const d = Math.max(0.01, Math.hypot(dx, dy));
+    e.vx = (-dy / d) * e.strafeDir * 14.5;
+    e.vy = (dx / d) * e.strafeDir * 14.5;
+    e.dashTimer = 0.36;
+    e.hitFlashTimer = 0.14;
+    e.teleportCooldown = enraged ? 1.05 : 1.55;
+    e.attackCooldown = Math.min(e.attackCooldown, 0.16);
+    this.trauma = Math.min(1, this.trauma + 0.16);
+    audio.playDash();
   }
 
   private executeEnemyAttack(e: Enemy, nx: number, ny: number, dist: number) {
@@ -2153,14 +2359,129 @@ export class DoomGameEngine {
         ? e.z + 0.95
         : e.kind === 'succubus'
         ? e.z + 0.85
-        : e.kind === 'helllord'
+        : e.kind === 'helllord' || e.kind === 'v2'
         ? e.z + 0.92
         : e.z + 0.5;
     const targetZ = this.moveState.z + 0.38;
     const baseAng = Math.atan2(ny, nx);
 
-    const bossDmgMult = getClicheBossDamageMultiplier(this.dlcMode, this.dlcRound);
-    const r15Lite = bossDmgMult < 1;
+    const bossDmgMult = getBossDamageMultiplier(e.kind, this.dlcMode, this.dlcRound);
+    const r15Lite = this.dlcMode && bossDmgMult < 1;
+
+    if (e.kind === 'v2') {
+      const enraged = e.hp <= e.maxHp * 0.5;
+      const pattern = e.attackPattern % 3;
+      e.strafeDir *= -1;
+
+      if (dist < 2.85 && Math.abs(e.z - this.moveState.z) < 1.45) {
+        e.attackPattern = 1;
+        this.damagePlayer(Math.round((enraged ? 34 : 30) * bossDmgMult));
+        this.moveState.vx += nx * 14.5;
+        this.moveState.vy += ny * 14.5;
+        this.moveState.vz = Math.max(this.moveState.vz, 5.2);
+        this.triggerV2TeleportDash(e, this.moveState.x, this.moveState.y, true);
+        this.trauma = Math.min(1, this.trauma + 0.8);
+        audio.playExplosion();
+        return;
+      }
+
+      if (pattern === 0) {
+        // High-velocity 6-7 pellet shotgun spread + lateral dash
+        const spd = enraged ? 19.0 : 16.5;
+        const leadT = Math.min(0.32, dist / spd);
+        const leadX = this.moveState.x + this.moveState.vx * leadT * 0.48;
+        const leadY = this.moveState.y + this.moveState.vy * leadT * 0.48;
+        const leadAng = Math.atan2(leadY - e.y, leadX - e.x);
+        const vz = ((targetZ - startZ) / Math.max(1, dist)) * spd;
+        const spread = enraged
+          ? [-0.36, -0.24, -0.12, 0, 0.12, 0.24, 0.36]
+          : [-0.3, -0.18, -0.06, 0.06, 0.18, 0.3];
+        const dmg = Math.max(1, Math.round((enraged ? 16 : 14) * bossDmgMult));
+        for (let oi = 0; oi < spread.length; oi++) {
+          const ang = leadAng + spread[oi];
+          this.spawnProjectile(
+            false,
+            'fireball',
+            e.x + nx * 0.65,
+            e.y + ny * 0.65,
+            startZ,
+            Math.cos(ang) * spd,
+            Math.sin(ang) * spd,
+            vz,
+            dmg
+          );
+        }
+        e.dashTimer = 0.28;
+        e.vx = -ny * e.strafeDir * 13.5;
+        e.vy = nx * e.strafeDir * 13.5;
+      } else if (pattern === 1) {
+        // High-speed 4-shot plasma rail snipe + TP-dash flank
+        const spd = enraged ? 22.5 : 19.5;
+        const leadT = Math.min(0.28, dist / spd);
+        const leadX = this.moveState.x + this.moveState.vx * leadT * 0.52;
+        const leadY = this.moveState.y + this.moveState.vy * leadT * 0.52;
+        const leadAng = Math.atan2(leadY - e.y, leadX - e.x);
+        const vz = ((targetZ - startZ) / Math.max(1, dist)) * spd;
+        const offsets = [-0.1, -0.03, 0.03, 0.1];
+        const dmg = Math.max(1, Math.round((enraged ? 17 : 15) * bossDmgMult));
+        for (let oi = 0; oi < offsets.length; oi++) {
+          const ang = leadAng + offsets[oi];
+          this.spawnProjectile(
+            false,
+            'plasma',
+            e.x + nx * 0.65,
+            e.y + ny * 0.65,
+            startZ,
+            Math.cos(ang) * spd,
+            Math.sin(ang) * spd,
+            vz,
+            dmg
+          );
+        }
+        this.triggerV2TeleportDash(e, this.moveState.x, this.moveState.y);
+      } else {
+        // Wing overdrive: fast radial fireball ring + twin rockets + TP-dash
+        const spd = enraged ? 16.5 : 14.5;
+        const count = enraged ? 10 : 8;
+        const vzRing = ((targetZ - startZ) / Math.max(1, dist)) * spd * 0.65;
+        const ringDmg = Math.max(1, Math.round((enraged ? 15 : 13) * bossDmgMult));
+        for (let k = 0; k < count; k++) {
+          const ang = baseAng + (k * Math.PI * 2) / count;
+          this.spawnProjectile(
+            false,
+            'fireball',
+            e.x + Math.cos(ang) * 0.65,
+            e.y + Math.sin(ang) * 0.65,
+            startZ,
+            Math.cos(ang) * spd,
+            Math.sin(ang) * spd,
+            vzRing,
+            ringDmg
+          );
+        }
+        const rSpd = enraged ? 18.0 : 15.8;
+        const rVz = ((targetZ - startZ) / Math.max(1, dist)) * rSpd;
+        const rocketDmg = Math.max(1, Math.round((enraged ? 18 : 16) * bossDmgMult));
+        for (const rOff of [-0.14, 0.14]) {
+          const rAng = baseAng + rOff;
+          this.spawnProjectile(
+            false,
+            'rocket',
+            e.x + nx * 0.65,
+            e.y + ny * 0.65,
+            startZ,
+            Math.cos(rAng) * rSpd,
+            Math.sin(rAng) * rSpd,
+            rVz,
+            rocketDmg
+          );
+        }
+        this.triggerV2TeleportDash(e, this.moveState.x, this.moveState.y);
+      }
+      this.trauma = Math.min(1, this.trauma + 0.32);
+      audio.playShot(4, true);
+      return;
+    }
 
     if (e.kind === 'helllord') {
       const enraged = e.hp <= e.maxHp * 0.5;
@@ -2283,6 +2604,9 @@ export class DoomGameEngine {
             dmg
           );
         }
+        // Aerial wing-flap swoop glide while firing fan
+        e.vx = -ny * e.strafeDir * 4.8;
+        e.vy = nx * e.strafeDir * 4.8;
       } else if (pattern === 1) {
         // Dual flanking pincer streams with gentler predictive lead
         const spd = enraged ? 11.6 : 10.2;
@@ -2523,8 +2847,8 @@ export class DoomGameEngine {
           const splashDist = Math.hypot(hitX - this.moveState.x, hitY - this.moveState.y);
           const splashZ = Math.abs(hitZ - (this.moveState.z + 0.4));
           if (splashDist < 1.6 && splashZ < 1.05) {
-            const splashDmgMult = p.fromPlayer ? 1 : getClicheBossDamageMultiplier(this.dlcMode, this.dlcRound);
-            this.damagePlayer(Math.max(1, Math.round(10 * (1 - splashDist / 1.6) * splashDmgMult)));
+            const baseSplash = p.fromPlayer ? 10 : Math.round((p.damage * 10) / 14);
+            this.damagePlayer(Math.max(1, Math.round(baseSplash * (1 - splashDist / 1.6))));
           }
         }
         continue;
@@ -2799,13 +3123,16 @@ export class DoomGameEngine {
       if (!e.active || e.corpse || e.hp <= 0) continue;
       const dx = e.x - px;
       const dy = e.y - py;
-      const isBoss = e.kind === 'cyberdemon' || e.kind === 'succubus' || e.kind === 'helllord';
+      const isBoss =
+        e.kind === 'cyberdemon' || e.kind === 'succubus' || e.kind === 'helllord' || e.kind === 'v2';
       if (!isBoss && dx * dx + dy * dy > mapMaxSq) continue;
       const sx = (cx + dx * scale) | 0;
       const sy = (cy + dy * scale) | 0;
       if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
       mctx.fillStyle =
-        e.kind === 'helllord'
+        e.kind === 'v2'
+          ? '#facc15'
+          : e.kind === 'helllord'
           ? '#f97316'
           : e.kind === 'succubus'
           ? '#ec4899'
@@ -2875,7 +3202,7 @@ export class DoomGameEngine {
     }
 
     if (!force && this.phase === 'playing') {
-      const hudKey = `${hp}|${armor}|${dashPct}|${maxDashPct}|${elevation}|${this.weapon}|${this.ammo.bullets}|${this.ammo.shells}|${this.ammo.cells}|${this.sectorIdx}|${this.faceMood}|${this.currentFps}|${this.mutedFlag()}|${this.showAutomap ? 1 : 0}|${this.bannerText}|${bossSummaryKey}|${this.lustyMode ? 1 : 0}|${this.showCheatList ? 1 : 0}|${this.debugMode ? 1 : 0}|${this.aimLocked ? 1 : 0}|${this.pointerLocked ? 1 : 0}|${this.dlcMode ? 1 : 0}|${this.dlcRound}|${dlcEnemiesLeft}|${this.dlcMods.plasmaAxe ? 1 : 0}`;
+      const hudKey = `${hp}|${armor}|${this.superArmor ? 1 : 0}|${dashPct}|${maxDashPct}|${elevation}|${this.weapon}|${this.ammo.bullets}|${this.ammo.shells}|${this.ammo.cells}|${this.sectorIdx}|${this.faceMood}|${this.currentFps}|${this.mutedFlag()}|${this.showAutomap ? 1 : 0}|${this.bannerText}|${bossSummaryKey}|${this.lustyMode ? 1 : 0}|${this.v2EasterEgg ? 1 : 0}|${this.showCheatList ? 1 : 0}|${this.debugMode ? 1 : 0}|${this.aimLocked ? 1 : 0}|${this.pointerLocked ? 1 : 0}|${this.dlcMode ? 1 : 0}|${this.dlcRound}|${dlcEnemiesLeft}|${this.dlcMods.plasmaAxe ? 1 : 0}`;
       if (hudKey === this.lastHudKey) return;
       this.lastHudKey = hudKey;
     } else {
@@ -2888,6 +3215,7 @@ export class DoomGameEngine {
       maxHp: this.maxHp,
       armor,
       maxArmor: this.maxArmor,
+      superArmor: this.superArmor,
       dashCharge,
       maxDash,
       elevation,
@@ -2920,6 +3248,7 @@ export class DoomGameEngine {
       bossShieldTimer,
       bosses,
       lustyMode: this.lustyMode,
+      v2EasterEgg: this.v2EasterEgg,
       showCheatList: this.showCheatList,
       debugMode: this.debugMode,
       debugUnlocked: this.debugUnlocked,

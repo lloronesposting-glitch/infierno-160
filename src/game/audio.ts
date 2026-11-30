@@ -172,9 +172,11 @@ class RetroAudioEngine {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    const isBoss = kind === 'cyberdemon' || kind === 'succubus' || kind === 'helllord';
+    const isBoss = kind === 'cyberdemon' || kind === 'succubus' || kind === 'helllord' || kind === 'v2';
     const base =
-      kind === 'succubus'
+      kind === 'v2'
+        ? 310
+        : kind === 'succubus'
         ? 140
         : kind === 'helllord'
         ? 58
@@ -210,9 +212,11 @@ class RetroAudioEngine {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sawtooth';
-    const isBoss = kind === 'cyberdemon' || kind === 'succubus' || kind === 'helllord';
+    const isBoss = kind === 'cyberdemon' || kind === 'succubus' || kind === 'helllord' || kind === 'v2';
     const startF =
-      kind === 'succubus'
+      kind === 'v2'
+        ? 440
+        : kind === 'succubus'
         ? 260
         : kind === 'helllord'
         ? 68

@@ -1,5 +1,6 @@
 import { HELLLORD_CODES, HELLLORD_PALETTE, HELLLORD_RLE } from './helllordSprite';
 import { EnemyKind, PickupKind, WeaponId } from './types';
+import { V2_AIM_RLE, V2_CODES, V2_IDLE_RLE, V2_PALETTE } from './v2Sprite';
 
 export const IS_LITTLE_ENDIAN = (() => {
   const buf = new ArrayBuffer(4);
@@ -49,6 +50,7 @@ export const SPRITE_SIZE = 32;
 export const BOSS_SPRITE_SIZE = 128;
 export const SUCCUBUS_SPRITE_SIZE = 256;
 export const HELLLORD_SPRITE_SIZE = 256;
+export const V2_SPRITE_SIZE = 256;
 const SRC_WEAPON_W = 144;
 const SRC_WEAPON_H = 106;
 export const WEAPON_W = 96;
@@ -66,7 +68,9 @@ export interface GameAssets {
   enemies: Record<EnemyKind, { walk0: Uint32Array; walk1: Uint32Array; attack: Uint32Array; corpse: Uint32Array }>;
   succubusStates: {
     flapMid: Uint32Array;
+    flapDown: Uint32Array;
     walk2: Uint32Array;
+    flapUp: Uint32Array;
     attackFan: Uint32Array;
     attackPincer: Uint32Array;
     attackRadial: Uint32Array;
@@ -76,6 +80,13 @@ export interface GameAssets {
     attackFireball: Uint32Array;
     attackClaw: Uint32Array;
     attackInfernal: Uint32Array;
+  };
+  v2States: {
+    flapUp: Uint32Array;
+    flapDown: Uint32Array;
+    attackShotgun: Uint32Array;
+    attackDash: Uint32Array;
+    attackOrb: Uint32Array;
   };
   pickups: Record<PickupKind, Uint32Array>;
   banners: [Uint32Array, Uint32Array];
@@ -1320,6 +1331,12 @@ function buildEnemySprites(): GameAssets['enemies'] {
       attack: buildHelllordSprite('attackFireball'),
       corpse: buildHelllordSprite('corpse'),
     },
+    v2: {
+      walk0: buildV2Sprite('walk0'),
+      walk1: buildV2Sprite('walk1'),
+      attack: buildV2Sprite('attackShotgun'),
+      corpse: buildV2Sprite('corpse'),
+    },
   };
 }
 
@@ -1327,7 +1344,9 @@ type SuccubusPose =
   | 'walk0'
   | 'flapMid'
   | 'walk1'
+  | 'flapDown'
   | 'walk2'
+  | 'flapUp'
   | 'attackFan'
   | 'attackPincer'
   | 'attackRadial'
@@ -1458,30 +1477,46 @@ function buildSuccubusSprite(pose: SuccubusPose): Uint32Array {
 
     switch (pose) {
       case 'walk0':
-        // High wing upstroke — 100% exact original silhouette
+        // High wing upstroke — 100% exact original silhouette from SUCCUBUS_EXACT_GRID
         tipShiftL = 0;
         tipShiftR = 0;
+        wingTuck = 0;
         bodyLiftPx = 0;
         break;
       case 'flapMid':
-        tipShiftL = 3.2;
-        tipShiftR = 3.2;
-        wingTuck = 0.7;
+        // Mid wing downstroke + rising aerial body lift
+        tipShiftL = 3.4;
+        tipShiftR = 3.4;
+        wingTuck = 0.8;
         bodyLiftPx = -4;
         break;
       case 'walk1':
-        // Full wing downstroke — peak flight lift
-        tipShiftL = 6.2;
-        tipShiftR = 6.2;
-        wingTuck = 1.4;
-        bodyLiftPx = -8;
+        // Strong wing downstroke + hover climb
+        tipShiftL = 6.6;
+        tipShiftR = 6.6;
+        wingTuck = 1.6;
+        bodyLiftPx = -9;
+        break;
+      case 'flapDown':
+        // Deepest wing tuck at peak flight thrust + knees tucked for aerial glide
+        tipShiftL = 9.0;
+        tipShiftR = 9.0;
+        wingTuck = 2.3;
+        bodyLiftPx = -12;
         break;
       case 'walk2':
-        // Rising wing recovery with opposite limb stride
-        tipShiftL = 2.4;
-        tipShiftR = 3.8;
-        wingTuck = 0.6;
-        bodyLiftPx = -4;
+        // Asymmetric banked flight recovery + opposite leg stride
+        tipShiftL = 4.6;
+        tipShiftR = 2.4;
+        wingTuck = 0.9;
+        bodyLiftPx = -7;
+        break;
+      case 'flapUp':
+        // Steep wing upstroke recovery swoop before next beat
+        tipShiftL = -1.4;
+        tipShiftR = 1.1;
+        wingTuck = -0.5;
+        bodyLiftPx = -3;
         break;
       case 'attackFan':
         // Spread legs + joined hands forward energy fan
@@ -1513,7 +1548,7 @@ function buildSuccubusSprite(pose: SuccubusPose): Uint32Array {
     }
 
     const ox = Math.floor((S - cols * scale) / 2); // 52
-    const oy = S - rows * scale + bodyLiftPx; // 44 + hover lift
+    const oy = S - rows * scale + bodyLiftPx; // 44 + flight hover lift
 
     const drawGridRgb = (c: number, r: number, rOffPx: number, pr: number, pg: number, pb: number) => {
       const bx = ox + Math.round(c) * scale;
@@ -1536,43 +1571,48 @@ function buildSuccubusSprite(pose: SuccubusPose): Uint32Array {
       }
     };
 
-    const drawCell = (c: number, r: number, xShiftPx: number, yShiftPx: number) => {
+    const drawCell = (c: number, r: number, xShiftPx: number, yShiftPx: number, bridgeDownPx = 0) => {
       const ch = SUCCUBUS_EXACT_GRID[r][c];
       if (ch === '.') return;
       const idx = SUCCUBUS_EXACT_CODES.indexOf(ch);
       if (idx < 0) return;
       drawPalCell(c, r, idx, xShiftPx, yShiftPx);
+      if (bridgeDownPx > 0) {
+        drawPalCell(c, r, idx, xShiftPx, yShiftPx + bridgeDownPx);
+      }
     };
 
-    // Pass 1: Flapping bat wings behind torso (rows 0..15, cols 0..12 & 25..37)
+    // Pass 1: Flapping crimson bat wings behind torso (rows 0..15, cols 0..12 & 25..37)
+    // Plus subtle inner crimson wing membrane behind waist/arms during active wingbeats
+    if (pose !== 'walk0') {
+      const membraneDrop = Math.round(Math.max(0, (tipShiftL + tipShiftR) * 0.25) * scale);
+      for (let r = 16; r <= 21; r++) {
+        const span = Math.max(0, 22 - r);
+        for (let off = 0; off < span; off++) {
+          drawPalCell(13 - Math.floor(off / 2), r, off === span - 1 ? 0 : 6, 0, membraneDrop);
+          drawPalCell(24 + Math.floor(off / 2), r, off === span - 1 ? 0 : 6, 0, membraneDrop);
+        }
+      }
+    }
+
     for (let r = 0; r <= 15; r++) {
       for (let c = 0; c <= 12; c++) {
         const wingRatio = Math.pow((13 - c) / 13, 1.12);
         const yShiftPx = Math.round(tipShiftL * wingRatio * scale);
         const xShiftPx = Math.round(wingTuck * wingRatio * scale);
-        drawCell(c, r, xShiftPx, yShiftPx);
+        const bridge = Math.abs(tipShiftL) >= 5.5 && r < 15 ? 2 : 0;
+        drawCell(c, r, xShiftPx, yShiftPx, bridge);
       }
       for (let c = 25; c < cols; c++) {
         const wingRatio = Math.pow((c - 24) / 13, 1.12);
         const yShiftPx = Math.round(tipShiftR * wingRatio * scale);
         const xShiftPx = -Math.round(wingTuck * wingRatio * scale);
-        drawCell(c, r, xShiftPx, yShiftPx);
+        const bridge = Math.abs(tipShiftR) >= 5.5 && r < 15 ? 2 : 0;
+        drawCell(c, r, xShiftPx, yShiftPx, bridge);
       }
     }
 
-    if (pose === 'walk0') {
-      // Exact unmodified body, arms, and legs
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          const isWingCell = r <= 15 && (c <= 12 || c >= 25);
-          if (isWingCell) continue;
-          drawCell(c, r, 0, 0);
-        }
-      }
-      return;
-    }
-
-    // Articulated leg helper preserving left obsidian boot & right slate-armored thigh-high boot
+    // Articulated leg helper preserving original pale thighs + dark metallic charcoal boots from SUCCUBUS_EXACT_PALETTE
     const drawArticulatedLeg = (
       isRight: boolean,
       baseC: number,
@@ -1588,52 +1628,31 @@ function buildSuccubusSprite(pose: SuccubusPose): Uint32Array {
         const center = baseC + dir * spreadOut * Math.pow(t, 0.85) + kneeArc * Math.sin(t * Math.PI);
         const c0 = Math.round(center);
 
-        if (!isRight) {
-          // Left leg: pale skin upper thigh (r 29..31), obsidian heeled boot down to foot (r 32..endRow)
-          if (r <= 31) {
-            drawPalCell(c0 - 1, r, r === 29 ? 14 : 21); // skin / shade
-            drawPalCell(c0, r, 15);
-            drawPalCell(c0 + 1, r, 17);
-          } else if (r >= endRow - 2) {
-            const footShift = r >= endRow - 1 ? -1 : 0;
-            drawPalCell(c0 - 1 + footShift, r, r === endRow ? 0 : 1);
-            drawPalCell(c0 + footShift, r, r === endRow ? 0 : 1);
-            drawPalCell(c0 + 1 + footShift, r, 0);
-            if (r >= endRow - 1) drawPalCell(c0 - 2, r, 0);
-          } else {
-            drawPalCell(c0 - 1, r, 0);
-            drawPalCell(c0, r, r < 43 ? 1 : 0);
-            if (r < 42 || r > 46) {
-              drawPalCell(c0 + 1, r, 0);
-            }
+        if (r <= 34) {
+          // Pale upper thigh matching SUCCUBUS_EXACT_GRID rows 29..33
+          drawPalCell(c0 - 1, r, 15);
+          drawPalCell(c0, r, 9);
+          drawPalCell(c0 + 1, r, r <= 31 ? 8 : 10);
+        } else if (r >= endRow - 2) {
+          // Original pointed dark metallic boot foot
+          const footShift = isRight ? 0 : -1;
+          drawPalCell(c0 - 1 + footShift, r, 0);
+          drawPalCell(c0 + footShift, r, r === endRow ? 0 : 1);
+          drawPalCell(c0 + 1 + footShift, r, 0);
+          if (r >= endRow - 1) {
+            drawPalCell(c0 + (isRight ? 2 : -2), r, 0);
           }
         } else {
-          // Right leg: slate-plated thigh-high armor boot (cols width 4 -> 3 -> foot)
-          if (r <= 33) {
-            drawPalCell(c0 - 1, r, 0);
-            drawPalCell(c0, r, 4);
-            drawPalCell(c0 + 1, r, r >= 32 ? 5 : 4);
-            drawPalCell(c0 + 2, r, 1);
-          } else if (r <= 47) {
-            drawPalCell(c0 - 1, r, 0);
-            drawPalCell(c0, r, r < 37 ? 5 : r < 44 ? 1 : 4);
-            drawPalCell(c0 + 1, r, r < 37 ? 4 : 0);
-          } else if (r < endRow) {
-            drawPalCell(c0 - 1, r, 0);
-            drawPalCell(c0, r, r === endRow - 1 ? 5 : 1);
-            drawPalCell(c0 + 1, r, 4);
-            drawPalCell(c0 + 2, r, 0);
-          } else {
-            drawPalCell(c0 - 1, r, 0);
-            drawPalCell(c0, r, 0);
-            drawPalCell(c0 + 1, r, 0);
-            drawPalCell(c0 + 2, r, 0);
-          }
+          // Original charcoal/metallic stocking & boot silhouette
+          const core = r < 40 ? 1 : 4;
+          drawPalCell(c0 - 1, r, 0);
+          drawPalCell(c0, r, core);
+          drawPalCell(c0 + 1, r, r % 4 === 0 ? 14 : 0);
         }
       }
     };
 
-    // Articulated arm helper: shoulder -> elbow -> forearm -> clawed hand
+    // Articulated arm helper matching original pale upper arm + dark metallic gauntlet & claws
     const drawArmSegment = (
       c0: number,
       r0: number,
@@ -1661,31 +1680,45 @@ function buildSuccubusSprite(pose: SuccubusPose): Uint32Array {
     ) => {
       const shC = isRight ? 24 : 13;
       const shR = 17;
-      // Shoulder pauldron
       drawPalCell(shC, shR, 0);
       drawPalCell(isRight ? shC + 1 : shC - 1, shR, 0);
-      // Upper arm -> elbow -> gauntlet forearm -> hand
-      drawArmSegment(shC, shR, elbowC, elbowR, 1, 0);
-      drawArmSegment(elbowC, elbowR, handC, handR, 4, 0);
-      // Gauntlet hand + subtle dark claws
-      drawPalCell(handC, handR, 1);
+      drawArmSegment(shC, shR, elbowC, elbowR, 9, 15);
+      drawArmSegment(elbowC, elbowR, handC, handR, 1, 0);
+      drawPalCell(handC, handR, 4);
       drawPalCell(handC + (isRight ? -1 : 1), handR, 0);
       drawPalCell(handC, handR + 1, 0);
     };
 
-    // Pass 2: Draw articulated legs behind/under pelvis
+    // Pass 2: Legs — walk0 preserves 100% original SUCCUBUS_EXACT_GRID rows 29..52; flight & attacks animate dynamically
     switch (pose) {
+      case 'walk0':
+        for (let r = 29; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            drawCell(c, r, 0, 0);
+          }
+        }
+        break;
       case 'flapMid':
-        drawArticulatedLeg(false, 16, 1.8, -0.6, 2);
-        drawArticulatedLeg(true, 20, 1.5, 0.5, 0);
+        drawArticulatedLeg(false, 16, 2.0, -0.7, 2);
+        drawArticulatedLeg(true, 20, 1.5, 0.4, 0);
         break;
       case 'walk1':
-        drawArticulatedLeg(false, 16, 3.0, 1.1, 3);
+        drawArticulatedLeg(false, 16, 3.0, 1.2, 3);
         drawArticulatedLeg(true, 20, 2.2, -0.9, 1);
+        break;
+      case 'flapDown':
+        // High tucked aerial hover knees at peak downstroke lift
+        drawArticulatedLeg(false, 16, 3.6, 2.0, 5);
+        drawArticulatedLeg(true, 20, 3.6, -2.0, 4);
         break;
       case 'walk2':
         drawArticulatedLeg(false, 16, 1.6, -0.9, 0);
-        drawArticulatedLeg(true, 20, 3.2, 1.1, 3);
+        drawArticulatedLeg(true, 20, 3.2, 1.2, 3);
+        break;
+      case 'flapUp':
+        // Streamlined trailing legs during upward recovery swoop
+        drawArticulatedLeg(false, 16.5, 2.5, -0.5, 2);
+        drawArticulatedLeg(true, 20.5, 2.8, 0.7, 3);
         break;
       case 'attackFan':
         drawArticulatedLeg(false, 16, 5.6, 0.7, 1);
@@ -1705,35 +1738,46 @@ function buildSuccubusSprite(pose: SuccubusPose): Uint32Array {
         break;
     }
 
-    // Pass 3: Exact unmodified head, horns, hair, shoulders, chest, and pelvis (rows 0..28 center)
+    // Pass 3: Exact original head, horns, hair, shoulders, and black corset from SUCCUBUS_EXACT_GRID (rows 0..28)
     for (let r = 0; r <= 28; r++) {
       for (let c = 0; c < cols; c++) {
         const isWingCell = r <= 15 && (c <= 12 || c >= 25);
-        const isArmCell = r >= 17 && r <= 26 && (c <= 14 || c >= 23);
+        const isArmCell = pose !== 'walk0' && r >= 17 && r <= 26 && (c <= 14 || c >= 23);
         if (isWingCell || isArmCell) continue;
         drawCell(c, r, 0, 0);
       }
     }
 
-    // Pass 4: Articulated arms & joined hands in front of torso for attacks (or swinging during flight)
+    // Pass 4: Animated arms for flight/movement strides & joined-hand energy attacks (walk0 keeps original outstretched grid arms)
     switch (pose) {
+      case 'walk0':
+        break;
       case 'flapMid':
-        drawArticulatedArm(false, 11, 19, 10, 23);
+        drawArticulatedArm(false, 11, 19, 9, 22);
         drawArticulatedArm(true, 26, 21, 28, 25);
         break;
       case 'walk1':
-        drawArticulatedArm(false, 10, 19, 8, 22);
-        drawArticulatedArm(true, 27, 19, 29, 22);
+        // Arms swept wider & back during wing downstroke thrust
+        drawArticulatedArm(false, 9, 19, 6, 21);
+        drawArticulatedArm(true, 28, 19, 31, 21);
+        break;
+      case 'flapDown':
+        // Streamlined aerodynamic arms pulled back along hips at peak glide
+        drawArticulatedArm(false, 11, 22, 9, 26);
+        drawArticulatedArm(true, 26, 22, 28, 26);
         break;
       case 'walk2':
         drawArticulatedArm(false, 11, 21, 9, 25);
-        drawArticulatedArm(true, 26, 19, 27, 23);
+        drawArticulatedArm(true, 26, 19, 28, 22);
+        break;
+      case 'flapUp':
+        // Arms rising upward with wings on upstroke recovery
+        drawArticulatedArm(false, 10, 17, 8, 15);
+        drawArticulatedArm(true, 27, 17, 29, 15);
         break;
       case 'attackFan':
-        // Elbows flare out and both hands come firmly together over solar plexus
         drawArticulatedArm(false, 11, 20, 17, 22);
         drawArticulatedArm(true, 26, 20, 20, 22);
-        // Crimson-magenta heart orb surging right between her joined hands
         drawGridRgb(18, 21, 0, 242, 34, 138);
         drawGridRgb(19, 21, 0, 242, 34, 138);
         drawGridRgb(18, 22, 0, 255, 220, 244);
@@ -1742,7 +1786,6 @@ function buildSuccubusSprite(pose: SuccubusPose): Uint32Array {
         drawGridRgb(19, 23, 0, 255, 76, 172);
         break;
       case 'attackPincer':
-        // Joined hands thrust forward with twin glowing pink-crimson flares
         drawArticulatedArm(false, 11, 19, 17, 21);
         drawArticulatedArm(true, 26, 19, 20, 21);
         drawGridRgb(18, 20, 0, 255, 72, 176);
@@ -1753,7 +1796,6 @@ function buildSuccubusSprite(pose: SuccubusPose): Uint32Array {
         drawGridRgb(20, 22, 0, 235, 36, 128);
         break;
       case 'attackRadial':
-        // High power stance: hands clasped up at chest radiating magenta-white burst
         drawArticulatedArm(false, 11, 18, 17, 19);
         drawArticulatedArm(true, 26, 18, 20, 19);
         drawGridRgb(18, 18, 0, 255, 92, 188);
@@ -1764,7 +1806,6 @@ function buildSuccubusSprite(pose: SuccubusPose): Uint32Array {
         drawGridRgb(19, 20, 0, 242, 34, 138);
         break;
       case 'shieldPose':
-        // Hands joined defensively with glowing violet-pink barrier sigil
         drawArticulatedArm(false, 12, 20, 17, 20);
         drawArticulatedArm(true, 25, 20, 20, 20);
         drawGridRgb(18, 19, 0, 196, 112, 255);
@@ -1929,6 +1970,179 @@ function buildHelllordSprite(pose: HelllordPose): Uint32Array {
             }
           }
         }
+      }
+    }
+  });
+}
+
+type V2Pose =
+  | 'walk0'
+  | 'walk1'
+  | 'flapUp'
+  | 'flapDown'
+  | 'attackShotgun'
+  | 'attackDash'
+  | 'attackOrb'
+  | 'corpse';
+
+let decodedV2IdleGrid: Int8Array | null = null;
+let decodedV2AimGrid: Int8Array | null = null;
+
+function decodeV2Grid(which: 'idle' | 'aim'): Int8Array {
+  if (which === 'idle' && decodedV2IdleGrid) return decodedV2IdleGrid;
+  if (which === 'aim' && decodedV2AimGrid) return decodedV2AimGrid;
+  const src = which === 'idle' ? V2_IDLE_RLE : V2_AIM_RLE;
+  const total = V2_SPRITE_SIZE * V2_SPRITE_SIZE;
+  const grid = new Int8Array(total).fill(-1);
+  const re = /(\d*)([.a-p])/g;
+  let match: RegExpExecArray | null;
+  let pos = 0;
+  while ((match = re.exec(src)) !== null && pos < total) {
+    const count = match[1] ? Number(match[1]) : 1;
+    const token = match[2];
+    const palIdx = token === '.' ? -1 : V2_CODES.indexOf(token);
+    const end = Math.min(total, pos + count);
+    for (let i = pos; i < end; i++) {
+      grid[i] = palIdx;
+    }
+    pos = end;
+  }
+  if (which === 'idle') decodedV2IdleGrid = grid;
+  else decodedV2AimGrid = grid;
+  return grid;
+}
+
+function buildV2Sprite(pose: V2Pose): Uint32Array {
+  const S = V2_SPRITE_SIZE; // 256
+  const useAim = pose === 'walk1' || pose === 'attackShotgun' || pose === 'attackDash';
+  const baseGrid = decodeV2Grid(useAim ? 'aim' : 'idle');
+
+  return createCanvasSprite(S, S, (set) => {
+    if (pose === 'corpse') {
+      for (let y = 0; y < S; y++) {
+        const ny = S - 1 - Math.round((S - 1 - y) * 0.24) - 16;
+        if (ny < 0 || ny >= S) continue;
+        for (let x = 0; x < S; x++) {
+          const palIdx = baseGrid[y * S + x];
+          if (palIdx < 0) continue;
+          const [r, g, b] = V2_PALETTE[palIdx];
+          set(x, ny, (r * 0.62) | 0, (g * 0.56) | 0, (b * 0.56) | 0);
+        }
+      }
+      return;
+    }
+
+    const yOffset =
+      pose === 'flapUp'
+        ? -6
+        : pose === 'flapDown'
+        ? 4
+        : pose === 'attackOrb'
+        ? -8
+        : pose === 'attackDash'
+        ? -2
+        : 0;
+    const flapDelta =
+      pose === 'flapUp'
+        ? -14
+        : pose === 'flapDown'
+        ? 15
+        : pose === 'attackOrb'
+        ? -12
+        : 0;
+
+    // Pass 1: Draw flapping golden wing blades & metallic wing-mounts
+    // Pass 2: Draw crisp red-armor chassis on top so body silhouette never tears
+    for (let pass = 0; pass < 2; pass++) {
+      for (let y = 0; y < S; y++) {
+        const rowOff = y * S;
+        for (let x = 0; x < S; x++) {
+          const palIdx = baseGrid[rowOff + x];
+          if (palIdx < 0) continue;
+          // Palette indices 10..13 are golden-amber wings + head eye; exclude head eye (center x~128, y<=60)
+          const isHeadEye = Math.abs(x - 128) <= 22 && y <= 60;
+          const isWingBlade = palIdx >= 10 && palIdx <= 13 && !isHeadEye;
+          if ((pass === 0 && !isWingBlade) || (pass === 1 && isWingBlade)) continue;
+
+          let [r, g, b] = V2_PALETTE[palIdx];
+          let tx = x;
+          let ty = y + yOffset;
+
+          if (isWingBlade && flapDelta !== 0) {
+            const distFromSpine = Math.min(1, Math.abs(x - 128) / 118);
+            ty += Math.round(flapDelta * (0.25 + distFromSpine * 0.95));
+            const tuckSign = x < 128 ? 1 : -1;
+            tx += Math.round(tuckSign * Math.abs(flapDelta) * 0.16 * distFromSpine);
+            // Brighten wing plasma edges during vigorous flap or overdrive
+            if (pose === 'flapUp' || pose === 'attackOrb') {
+              r = 255;
+              g = Math.min(255, g + 26);
+              b = Math.min(255, b + 36);
+            }
+          }
+
+          if ((pose === 'attackOrb' || pose === 'attackDash' || pose === 'attackShotgun') && isHeadEye) {
+            r = 255;
+            g = 248;
+            b = 148;
+          }
+
+          if (tx >= 0 && tx < S && ty >= 0 && ty < S) {
+            set(tx, ty, r, g, b);
+            if (isWingBlade && flapDelta !== 0 && ty + 1 < S) {
+              set(tx, ty + 1, r, g, b);
+            }
+          }
+        }
+      }
+    }
+
+    // Boot thruster flames while hovering/flying in high-speed aerial poses
+    if (pose === 'flapUp' || pose === 'flapDown' || pose === 'walk1' || pose === 'attackDash' || pose === 'attackOrb') {
+      const boots: ReadonlyArray<readonly [number, number]> = useAim ? [
+        [104, 240 + yOffset],
+        [142, 242 + yOffset],
+      ] : [
+        [102, 242 + yOffset],
+        [168, 240 + yOffset],
+      ];
+      for (const [bx, by] of boots) {
+        drawEllipse(set, bx, by + 3, 7, 9, 255, 138, 24);
+        drawEllipse(set, bx, by + 1, 4, 6, 255, 232, 118);
+      }
+    }
+
+    // Shotgun muzzle blast on aim-shotgun attack
+    if (pose === 'attackShotgun') {
+      drawEllipse(set, 44, 138, 20, 14, 255, 110, 20);
+      drawEllipse(set, 44, 138, 12, 8, 255, 208, 64);
+      drawEllipse(set, 44, 138, 5, 4, 255, 252, 210);
+    }
+
+    // Speed-dash crimson/gold afterimage slash + knuckleblaster shockwave punch
+    if (pose === 'attackDash') {
+      for (let i = 0; i < 6; i++) {
+        const sy = 64 + i * 28;
+        drawRect(set, 168 + (i % 2) * 14, sy, 68, 4, 242, 54, 42);
+        drawRect(set, 184 + (i % 2) * 10, sy + 1, 46, 2, 255, 214, 72);
+      }
+      drawEllipse(set, 48, 146, 18, 18, 255, 78, 32);
+      drawEllipse(set, 48, 146, 11, 11, 255, 204, 68);
+      drawEllipse(set, 48, 146, 5, 5, 255, 250, 210);
+    }
+
+    // Wing overdrive golden coin/core bursts for radial barrage
+    if (pose === 'attackOrb') {
+      const flarePts: ReadonlyArray<readonly [number, number]> = [
+        [36, 44],
+        [220, 44],
+        [26, 96],
+        [230, 96],
+        [128, 36],
+      ];
+      for (const [fx, fy] of flarePts) {
+        drawEllipse(set, fx, fy, 11, 11, 255, 168, 24);
+        drawEllipse(set, fx, fy, 6, 6, 255, 246, 148);
       }
     }
   });
@@ -2724,7 +2938,9 @@ export function getGameAssets(): GameAssets {
     enemies,
     succubusStates: {
       flapMid: buildSuccubusSprite('flapMid'),
+      flapDown: buildSuccubusSprite('flapDown'),
       walk2: buildSuccubusSprite('walk2'),
+      flapUp: buildSuccubusSprite('flapUp'),
       attackFan: enemies.succubus.attack,
       attackPincer: buildSuccubusSprite('attackPincer'),
       attackRadial: buildSuccubusSprite('attackRadial'),
@@ -2734,6 +2950,13 @@ export function getGameAssets(): GameAssets {
       attackFireball: enemies.helllord.attack,
       attackClaw: buildHelllordSprite('attackClaw'),
       attackInfernal: buildHelllordSprite('attackInfernal'),
+    },
+    v2States: {
+      flapUp: buildV2Sprite('flapUp'),
+      flapDown: buildV2Sprite('flapDown'),
+      attackShotgun: enemies.v2.attack,
+      attackDash: buildV2Sprite('attackDash'),
+      attackOrb: buildV2Sprite('attackOrb'),
     },
     pickups: buildPickups(),
     banners: buildBannerSprites(),

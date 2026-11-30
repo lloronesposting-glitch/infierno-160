@@ -9,6 +9,7 @@ import {
   SPRITE_SIZE,
   SUCCUBUS_SPRITE_SIZE,
   TEX_SIZE,
+  V2_SPRITE_SIZE,
   WEAPON_H,
   WEAPON_W,
 } from './textures';
@@ -1017,7 +1018,7 @@ export class DoomRaycaster {
       const dx = e.x - camX;
       const dy = e.y - camY;
       const distSq = dx * dx + dy * dy;
-      const isBoss = e.kind === 'cyberdemon' || e.kind === 'succubus' || e.kind === 'helllord';
+      const isBoss = e.kind === 'cyberdemon' || e.kind === 'succubus' || e.kind === 'helllord' || e.kind === 'v2';
       if (distSq > (isBoss ? BOSS_RENDER_DIST_SQ : maxRenderDistSq)) continue;
 
       const score = (isBoss ? 0 : e.corpse ? 20000 : 10000) + distSq;
@@ -1049,7 +1050,9 @@ export class DoomRaycaster {
       const anim = assets.enemies[e.kind];
       let tex = anim.walk0;
       const sprSize =
-        e.kind === 'helllord'
+        e.kind === 'v2'
+          ? V2_SPRITE_SIZE
+          : e.kind === 'helllord'
           ? HELLLORD_SPRITE_SIZE
           : e.kind === 'succubus'
           ? SUCCUBUS_SPRITE_SIZE
@@ -1057,7 +1060,9 @@ export class DoomRaycaster {
           ? BOSS_SPRITE_SIZE
           : SPRITE_SIZE;
       let scale =
-        e.kind === 'helllord'
+        e.kind === 'v2'
+          ? 1.95
+          : e.kind === 'helllord'
           ? 2.55
           : e.kind === 'succubus'
           ? 2.2
@@ -1075,6 +1080,28 @@ export class DoomRaycaster {
         tex = anim.corpse;
         const t = Math.min(1, e.koTimer / 0.3);
         scale *= 1 - t * 0.12;
+      } else if (e.kind === 'v2') {
+        if ((e.dashTimer ?? 0) > 0) {
+          tex = assets.v2States.attackDash;
+        } else if (e.state === 'windup' || e.state === 'recover') {
+          const p = e.attackPattern % 3;
+          tex =
+            p === 2
+              ? assets.v2States.attackOrb
+              : p === 1
+              ? assets.v2States.attackDash
+              : assets.v2States.attackShotgun;
+        } else {
+          const wingBeat = (e.animPhase | 0) & 3;
+          tex =
+            wingBeat === 0
+              ? anim.walk0
+              : wingBeat === 1
+              ? assets.v2States.flapUp
+              : wingBeat === 2
+              ? anim.walk1
+              : assets.v2States.flapDown;
+        }
       } else if (e.kind === 'helllord') {
         if (e.state === 'windup' || e.state === 'recover') {
           const p = e.attackPattern % 3;
@@ -1099,7 +1126,7 @@ export class DoomRaycaster {
         } else if (e.shieldHp > 0) {
           tex = assets.succubusStates.shieldPose;
         } else {
-          const wingBeat = (e.animPhase | 0) & 3;
+          const wingBeat = (e.animPhase | 0) % 6;
           tex =
             wingBeat === 0
               ? anim.walk0
@@ -1107,7 +1134,11 @@ export class DoomRaycaster {
               ? assets.succubusStates.flapMid
               : wingBeat === 2
               ? anim.walk1
-              : assets.succubusStates.walk2;
+              : wingBeat === 3
+              ? assets.succubusStates.flapDown
+              : wingBeat === 4
+              ? assets.succubusStates.walk2
+              : assets.succubusStates.flapUp;
         }
       } else if (e.state === 'windup' || e.state === 'recover') {
         tex = anim.attack;
