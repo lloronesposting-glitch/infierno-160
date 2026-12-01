@@ -288,6 +288,15 @@ export const GameModals: React.FC<GameModalsProps> = ({ hud, engineRef }) => {
               </button>
             </div>
 
+            {hud.jojoMode && (
+              <div
+                data-testid="jojo-title-badge"
+                className="border border-[#0ea5e9] bg-[#071f33]/95 px-4 py-1.5 text-xs font-bold tracking-widest text-[#bae6fd]"
+              >
+                PERSONAJE SECRETO · JOJO (FINGER GUNS)
+              </div>
+            )}
+
             {hud.debugUnlocked && (
               <button
                 type="button"

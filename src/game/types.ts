@@ -128,7 +128,7 @@ export interface WorldItem {
 export interface Projectile {
   active: boolean;
   fromPlayer: boolean;
-  kind: 'fireball' | 'plasma' | 'baron_orb' | 'rocket' | 'heart_orb';
+  kind: 'fireball' | 'plasma' | 'baron_orb' | 'rocket' | 'heart_orb' | 'nail_ray';
   x: number;
   y: number;
   z: number;
@@ -248,6 +248,9 @@ export interface HudSnapshot {
   dlcEnemiesLeft: number;
   plasmaAxe: boolean;
   superArmor: boolean;
+  jojoMode: boolean;
+  jojoShotsLeft: number;
+  jojoReloadTimer: number;
   boosterChoices: BoosterOption[];
   activeBoosters: string[];
 }

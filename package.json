@@ -13,7 +13,8 @@
     "lint": "tsc --noEmit",
     "electron:dev": "ELECTRON_DEV=1 electron .",
     "electron:pack": "npm run build && electron-builder --dir",
-    "dist:exe": "npm run build && electron-builder --win nsis portable"
+    "dist:zip": "npm run build && electron-builder --win zip --publish never",
+    "dist:exe": "npm run build && electron-builder --win zip --publish never"
   },
   "build": {
     "appId": "com.inferno160.game",
@@ -28,14 +29,10 @@
     ],
     "win": {
       "target": [
-        "nsis",
-        "portable"
+        "zip"
       ],
-      "artifactName": "${productName}-${version}-${arch}-${target}.${ext}"
-    },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "signAndEditExecutable": false,
+      "artifactName": "${productName}-${version}-win-${arch}.${ext}"
     }
   },
   "dependencies": {

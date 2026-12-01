@@ -7,6 +7,8 @@ import {
   BOSS_SPRITE_SIZE,
   getGameAssets,
   HELLLORD_SPRITE_SIZE,
+  JOJO_HAND_H,
+  JOJO_HAND_W,
   SUCCUBUS_SPRITE_SIZE,
   V2_SPRITE_SIZE,
   WEAPON_H,
@@ -1142,6 +1144,200 @@ test('V2 Boss builds distinct 256x256 wing-flapping and attack sprites and rende
   assert.ok(v2GoldenWingPixels >= 24, `Expected V2 golden wing pixels (>=24), got ${v2GoldenWingPixels}`);
   assert.ok(v2CrimsonArmorPixels >= 24, `Expected V2 crimson armor pixels (>=24), got ${v2CrimsonArmorPixels}`);
 });
+
+test('Jojo viewmodels show both photo Finger Gun hands with celeste oscuro nail auras, reload animation, and nail_ray projectile', () => {
+  const assets = getGameAssets();
+  const unpack = (col: number) => ({
+    r: col & 255,
+    g: (col >> 8) & 255,
+    b: (col >> 16) & 255,
+    a: (col >>> 24) & 255,
+  });
+
+  // Verify split left and right Finger Gun hands contain natural skin tones and glowing celeste-oscuro nail aura
+  const countSkinAndBlue = (buf: Uint32Array) => {
+    let opaque = 0;
+    let skinPx = 0;
+    let blueAuraPx = 0;
+    for (let i = 0; i < buf.length; i++) {
+      const col = buf[i];
+      if (col === 0) continue;
+      opaque++;
+      const { r, g, b } = unpack(col);
+      if (r >= 130 && g >= 85 && b >= 65 && r > g && g > b) skinPx++;
+      if (b >= 135 && g >= 55 && b > r * 1.5) blueAuraPx++;
+    }
+    return { opaque, skinPx, blueAuraPx };
+  };
+
+  assert.equal(assets.jojoHands.leftIdle.length, JOJO_HAND_W * JOJO_HAND_H);
+  assert.equal(assets.jojoHands.rightIdle.length, JOJO_HAND_W * JOJO_HAND_H);
+
+  const leftStats = countSkinAndBlue(assets.jojoHands.leftIdle);
+  const rightStats = countSkinAndBlue(assets.jojoHands.rightIdle);
+  assert.ok(leftStats.opaque > 500 && leftStats.skinPx > 350, `Expected natural left hand pixels, got ${JSON.stringify(leftStats)}`);
+  assert.ok(rightStats.opaque > 500 && rightStats.skinPx > 350, `Expected natural right hand pixels, got ${JSON.stringify(rightStats)}`);
+  assert.ok(leftStats.blueAuraPx >= 12, `Expected glowing celeste oscuro nail aura on left hand, got ${leftStats.blueAuraPx}`);
+  assert.ok(rightStats.blueAuraPx >= 12, `Expected glowing celeste oscuro nail aura on right hand, got ${rightStats.blueAuraPx}`);
+
+  // Verify firing frames differ from idle frames on each hand independently
+  let leftFireDiff = 0;
+  let rightFireDiff = 0;
+  for (let i = 0; i < assets.jojoHands.leftIdle.length; i++) {
+    if (assets.jojoHands.leftFire[i] !== assets.jojoHands.leftIdle[i]) leftFireDiff++;
+    if (assets.jojoHands.rightFire[i] !== assets.jojoHands.rightIdle[i]) rightFireDiff++;
+  }
+  assert.ok(leftFireDiff >= 35, `Expected left hand firing snap + ray burst diff, got ${leftFireDiff}`);
+  assert.ok(rightFireDiff >= 35, `Expected right hand firing snap + ray burst diff, got ${rightFireDiff}`);
+
+  // Verify raycaster renders BOTH photo hands on lower corners + nail_ray projectile + live nail aura
+  const { ctx, u8 } = createMockCtx(RENDER_W, RENDER_H);
+  const raycaster = new DoomRaycaster(ctx);
+  const s1 = SECTORS[0];
+  raycaster.renderFrame(
+    ctx,
+    assets,
+    s1.grid,
+    s1.elevations,
+    s1.ceilings,
+    s1.width,
+    s1.height,
+    s1.floorTexId,
+    s1.ceilingTint,
+    4.5,
+    22.5,
+    0,
+    0,
+    0,
+    false,
+    0,
+    0,
+    0,
+    0,
+    [],
+    [],
+    [
+      {
+        active: true,
+        fromPlayer: true,
+        x: 6.5,
+        y: 22.5,
+        z: 0.45,
+        vx: 10,
+        vy: 0,
+        vz: 0,
+        damage: 275,
+        radius: 0.25,
+        kind: 'nail_ray',
+        life: 1.5,
+      },
+    ],
+    [],
+    1 as WeaponId,
+    0,
+    0,
+    0,
+    true,
+    true,
+    1.0,
+    0,
+    false,
+    [],
+    false,
+    0,
+    undefined,
+    0,
+    false,
+    true,
+    0,
+    false,
+    0,
+    0.5
+  );
+
+  let screenLeftSkin = 0;
+  let screenRightSkin = 0;
+  let screenLeftBlue = 0;
+  let screenRightBlue = 0;
+  for (let y = Math.floor(RENDER_H * 0.45); y < RENDER_H; y++) {
+    for (let x = 0; x < RENDER_W; x++) {
+      const idx = (y * RENDER_W + x) * 4;
+      const r = u8[idx];
+      const g = u8[idx + 1];
+      const b = u8[idx + 2];
+      const isSkin = r >= 130 && g >= 85 && b >= 65 && r > g && g > b;
+      const isBlue = b >= 130 && g >= 45 && b > r * 1.45;
+      if (x < RENDER_W * 0.45) {
+        if (isSkin) screenLeftSkin++;
+        if (isBlue) screenLeftBlue++;
+      }
+      if (x >= RENDER_W * 0.55) {
+        if (isSkin) screenRightSkin++;
+        if (isBlue) screenRightBlue++;
+      }
+    }
+  }
+  assert.ok(screenLeftSkin >= 150, `Expected left photo hand rendered on screen, got ${screenLeftSkin} skin px`);
+  assert.ok(screenRightSkin >= 150, `Expected right photo hand rendered on screen, got ${screenRightSkin} skin px`);
+  assert.ok(screenLeftBlue >= 8, `Expected left hand celeste oscuro nail aura on screen, got ${screenLeftBlue}`);
+  assert.ok(screenRightBlue >= 8, `Expected right hand celeste oscuro nail aura on screen, got ${screenRightBlue}`);
+
+  // Verify reload dip animation shifts hands downward relative to idle
+  const bufIdle = new Uint8ClampedArray(u8);
+  raycaster.renderFrame(
+    ctx,
+    assets,
+    s1.grid,
+    s1.elevations,
+    s1.ceilings,
+    s1.width,
+    s1.height,
+    s1.floorTexId,
+    s1.ceilingTint,
+    4.5,
+    22.5,
+    0,
+    0,
+    0,
+    false,
+    0,
+    0,
+    0,
+    0,
+    [],
+    [],
+    [],
+    [],
+    1 as WeaponId,
+    0,
+    0,
+    0,
+    false,
+    true,
+    1.0,
+    0,
+    false,
+    [],
+    false,
+    0,
+    undefined,
+    0,
+    false,
+    true,
+    1,
+    true,
+    0.5,
+    0
+  );
+  let reloadFrameDiff = 0;
+  for (let i = 0; i < u8.length; i += 4) {
+    if (u8[i] !== bufIdle[i] || u8[i + 1] !== bufIdle[i + 1] || u8[i + 2] !== bufIdle[i + 2]) {
+      reloadFrameDiff++;
+    }
+  }
+  assert.ok(reloadFrameDiff > 250, `Expected reload dip animation to visibly animate both hands, got ${reloadFrameDiff} diff px`);
+});
+
 
 
 

@@ -49,6 +49,9 @@ const INITIAL_HUD: HudSnapshot = {
   dlcRound: 0,
   dlcEnemiesLeft: 0,
   plasmaAxe: false,
+  jojoMode: false,
+  jojoShotsLeft: 5,
+  jojoReloadTimer: 0,
   boosterChoices: [],
   activeBoosters: [],
 };

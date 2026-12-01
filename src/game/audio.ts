@@ -467,6 +467,59 @@ class RetroAudioEngine {
     osc.start(now);
     osc.stop(now + 0.35);
   }
+
+  public playJojoShot() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const jitter = 0.94 + Math.random() * 0.12;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(980 * jitter, now);
+    osc.frequency.exponentialRampToValueAtTime(280, now + 0.09);
+    gain.gain.setValueAtTime(0.15, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.11);
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(2200, now);
+      const ngain = ctx.createGain();
+      ngain.gain.setValueAtTime(0.12, now);
+      ngain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+      src.connect(filter);
+      filter.connect(ngain);
+      ngain.connect(ctx.destination);
+      src.start(now);
+      src.stop(now + 0.08);
+    }
+  }
+
+  public playJojoReloadReady() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    [520, 780].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + i * 0.045);
+      gain.gain.setValueAtTime(0.1, now + i * 0.045);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.045 + 0.12);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.045);
+      osc.stop(now + i * 0.045 + 0.13);
+    });
+  }
 }
 
 export const audio = new RetroAudioEngine();

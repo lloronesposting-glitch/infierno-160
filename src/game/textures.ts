@@ -1,6 +1,29 @@
+import {
+  HAND_CODES,
+  HAND_PALETTE,
+  HAND_SRC_H,
+  HAND_SRC_W,
+  HAND_PAD_X,
+  HAND_PAD_Y,
+  JOJO_HAND_H,
+  JOJO_HAND_W,
+  LEFT_HAND_RLE,
+  LEFT_INDEX_TIP,
+  LEFT_THUMB_TIP,
+  RIGHT_HAND_RLE,
+  RIGHT_INDEX_TIP,
+  RIGHT_THUMB_TIP,
+} from './fingerHands';
 import { HELLLORD_CODES, HELLLORD_PALETTE, HELLLORD_RLE } from './helllordSprite';
+import {
+  SUCCUBUS_CORPSE_CODES,
+  SUCCUBUS_CORPSE_PALETTE,
+  SUCCUBUS_CORPSE_RLE,
+} from './succubusCorpseSprite';
 import { EnemyKind, PickupKind, WeaponId } from './types';
 import { V2_AIM_RLE, V2_CODES, V2_IDLE_RLE, V2_PALETTE } from './v2Sprite';
+
+export { JOJO_HAND_H, JOJO_HAND_W };
 
 export const IS_LITTLE_ENDIAN = (() => {
   const buf = new ArrayBuffer(4);
@@ -90,9 +113,17 @@ export interface GameAssets {
   };
   pickups: Record<PickupKind, Uint32Array>;
   banners: [Uint32Array, Uint32Array];
-  projectiles: Record<'fireball' | 'plasma' | 'baron_orb' | 'rocket' | 'heart_orb', Uint32Array>;
+  projectiles: Record<'fireball' | 'plasma' | 'baron_orb' | 'rocket' | 'heart_orb' | 'nail_ray', Uint32Array>;
   weapons: Record<WeaponId, { idle: Uint32Array; fire: Uint32Array }>;
   debugAxe: { idle: Uint32Array; fire: Uint32Array };
+  jojoHands: {
+    leftIdle: Uint32Array;
+    leftFire: Uint32Array;
+    leftReload: Uint32Array;
+    rightIdle: Uint32Array;
+    rightFire: Uint32Array;
+    rightReload: Uint32Array;
+  };
   faces: Record<'normal' | 'grin' | 'pain' | 'rage' | 'dead', Uint32Array>;
 }
 
@@ -1444,28 +1475,23 @@ function buildSuccubusSprite(pose: SuccubusPose): Uint32Array {
     const scale = 4;
 
     if (pose === 'corpse') {
-      // Exact pixel art rotated horizontally onto the arena floor on defeat
-      const ox = Math.floor((S - rows * scale) / 2);
-      const oy = S - cols * scale - 4;
-      for (let r = 0; r < rows; r++) {
-        const rowStr = SUCCUBUS_EXACT_GRID[r];
-        for (let c = 0; c < cols; c++) {
-          const ch = rowStr[c];
-          if (ch === '.') continue;
-          const idx = SUCCUBUS_EXACT_CODES.indexOf(ch);
-          if (idx < 0) continue;
-          const [pr, pg, pb] = SUCCUBUS_EXACT_PALETTE[idx];
-          const dr = Math.round(pr * 0.72);
-          const dg = Math.round(pg * 0.72);
-          const db = Math.round(pb * 0.72);
-          const bx = ox + (rows - 1 - r) * scale;
-          const by = oy + c * scale;
-          for (let dy = 0; dy < scale; dy++) {
-            for (let dx = 0; dx < scale; dx++) {
-              set(bx + dx, by + dy, dr, dg, db);
-            }
+      // Sprite de Lusty derrotada (256x256)
+      const re = /(\d*)([.a-p])/g;
+      let match: RegExpExecArray | null;
+      let pos = 0;
+      const total = S * S;
+      while ((match = re.exec(SUCCUBUS_CORPSE_RLE)) !== null && pos < total) {
+        const count = match[1] ? Number(match[1]) : 1;
+        const token = match[2];
+        const palIdx = token === '.' ? -1 : SUCCUBUS_CORPSE_CODES.indexOf(token);
+        const end = Math.min(total, pos + count);
+        if (palIdx >= 0) {
+          const [pr, pg, pb] = SUCCUBUS_CORPSE_PALETTE[palIdx];
+          for (let idx = pos; idx < end; idx++) {
+            set(idx % S, (idx / S) | 0, pr, pg, pb);
           }
         }
+        pos = end;
       }
       return;
     }
@@ -2225,7 +2251,22 @@ function buildProjectiles(): GameAssets['projectiles'] {
     drawEllipse(set, 16, 17, 5.2, 4.8, 255, 76, 172);
     drawEllipse(set, 16, 16, 3.0, 2.8, 255, 220, 244);
   });
-  return { fireball, plasma, baron_orb, rocket, heart_orb };
+  const nail_ray = createCanvasSprite(SPRITE_SIZE, SPRITE_SIZE, (set) => {
+    // Dark sky-blue ("celeste oscuro") electric lightning-ray projectile with sharp bright core
+    drawEllipse(set, 16, 16, 12.5, 5.2, 6, 78, 132);
+    drawEllipse(set, 16, 16, 10.0, 3.8, 12, 124, 188);
+    // Jagged lightning ray zig-zag wings
+    drawRect(set, 3, 14, 26, 4, 18, 148, 212);
+    drawRect(set, 5, 11, 5, 2, 14, 132, 196);
+    drawRect(set, 11, 9, 5, 3, 28, 174, 232);
+    drawRect(set, 15, 20, 6, 3, 18, 152, 216);
+    drawRect(set, 22, 11, 5, 3, 28, 174, 232);
+    // Spinning nail-tip spearhead & bright incandescent core
+    drawRect(set, 6, 15, 21, 2, 148, 224, 255);
+    drawRect(set, 12, 15, 13, 2, 224, 248, 255);
+    drawEllipse(set, 26, 16, 2.4, 2.4, 240, 252, 255);
+  });
+  return { fireball, plasma, baron_orb, rocket, heart_orb, nail_ray };
 }
 
 function downsampleWeaponCrisp(
@@ -2829,6 +2870,194 @@ function buildDebugMiniAxe(): { idle: Uint32Array; fire: Uint32Array } {
   return { idle: makeMiniAxe(false), fire: makeMiniAxe(true) };
 }
 
+function drawOrientedBoxScaled(
+  set: PixelSetter,
+  maxW: number,
+  maxH: number,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
+  halfWidth: number,
+  paint: (u: number, v: number, px: number, py: number) => [number, number, number] | null
+) {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const len = Math.hypot(dx, dy);
+  if (len < 0.001) return;
+  const ux = dx / len;
+  const uy = dy / len;
+  const nx = -uy;
+  const ny = ux;
+
+  const minX = Math.max(0, Math.floor(Math.min(x0, x1) - halfWidth - 2));
+  const maxX = Math.min(maxW - 1, Math.ceil(Math.max(x0, x1) + halfWidth + 2));
+  const minY = Math.max(0, Math.floor(Math.min(y0, y1) - halfWidth - 2));
+  const maxY = Math.min(maxH - 1, Math.ceil(Math.max(y0, y1) + halfWidth + 2));
+
+  for (let py = minY; py <= maxY; py++) {
+    for (let px = minX; px <= maxX; px++) {
+      const rx = px - x0;
+      const ry = py - y0;
+      const along = rx * ux + ry * uy;
+      const perp = rx * nx + ry * ny;
+      if (along < 0 || along > len || Math.abs(perp) > halfWidth) continue;
+      const u = along / len;
+      const v = perp / halfWidth;
+      const col = paint(u, v, px, py);
+      if (col) {
+        set(px, py, col[0], col[1], col[2]);
+      }
+    }
+  }
+}
+
+function decodeRleHand(
+  rle: string,
+  srcW: number,
+  srcH: number
+): Uint8Array {
+  const out = new Uint8Array(srcW * srcH);
+  const re = /(\d*)([.a-l])/g;
+  let match: RegExpExecArray | null;
+  let pos = 0;
+  const total = srcW * srcH;
+  while ((match = re.exec(rle)) !== null && pos < total) {
+    const count = match[1] ? Number(match[1]) : 1;
+    const token = match[2];
+    const val = token === '.' ? 0 : HAND_CODES.indexOf(token) + 1;
+    const end = Math.min(total, pos + count);
+    if (val > 0) {
+      for (let i = pos; i < end; i++) {
+        out[i] = val;
+      }
+    }
+    pos = end;
+  }
+  return out;
+}
+
+function buildJojoHands(): GameAssets['jojoHands'] {
+  const W = JOJO_HAND_W;
+  const H = JOJO_HAND_H;
+  const leftDecoded = decodeRleHand(LEFT_HAND_RLE, HAND_SRC_W, HAND_SRC_H);
+  const rightDecoded = decodeRleHand(RIGHT_HAND_RLE, HAND_SRC_W, HAND_SRC_H);
+
+  const paintGlowHalo = (
+    set: PixelSetter,
+    cx: number,
+    cy: number,
+    outerR: number,
+    reloading: boolean,
+    firing: boolean
+  ) => {
+    const rOuterSq = outerR * outerR;
+    const rMid = outerR * 0.58;
+    const rMidSq = rMid * rMid;
+    const rCore = Math.max(1.1, outerR * 0.28);
+    const rCoreSq = rCore * rCore;
+    const minY = Math.max(0, Math.floor(cy - outerR));
+    const maxY = Math.min(H - 1, Math.ceil(cy + outerR));
+    const minX = Math.max(0, Math.floor(cx - outerR));
+    const maxX = Math.min(W - 1, Math.ceil(cx + outerR));
+
+    for (let y = minY; y <= maxY; y++) {
+      for (let x = minX; x <= maxX; x++) {
+        const dx = x - cx;
+        const dy = y - cy;
+        const dSq = dx * dx + dy * dy;
+        if (dSq > rOuterSq) continue;
+        if (reloading) {
+          if (dSq > rMidSq * 0.55) {
+            set(x, y, 10, 92, 152);
+          } else {
+            set(x, y, 22, 146, 212);
+          }
+        } else if (dSq <= rCoreSq) {
+          set(x, y, 186, 244, 255);
+        } else if (dSq <= rMidSq) {
+          set(x, y, firing ? 72 : 24, firing ? 204 : 162, firing ? 255 : 232);
+        } else {
+          set(x, y, 12, 118, 196);
+        }
+      }
+    }
+  };
+
+  const makeHandPose = (
+    decoded: Uint8Array,
+    side: -1 | 1,
+    indexTip: { x: number; y: number },
+    thumbTip: { x: number; y: number },
+    firing: boolean,
+    reloading: boolean
+  ): Uint32Array => {
+    return createCanvasSprite(W, H, (set) => {
+      // Base hand silhouette with crisp recoil snap on upper finger zone when firing
+      for (let sy = 0; sy < HAND_SRC_H; sy++) {
+        const dstY = sy + HAND_PAD_Y - (firing && sy < 28 ? (sy < 14 ? 2 : 1) : 0);
+        if (dstY < 0 || dstY >= H) continue;
+        for (let sx = 0; sx < HAND_SRC_W; sx++) {
+          const palId = decoded[sy * HAND_SRC_W + sx];
+          if (palId === 0) continue;
+          const [pr, pg, pb] = HAND_PALETTE[palId - 1];
+          const dstX = sx + HAND_PAD_X;
+          if (firing && palId > 1) {
+            set(
+              dstX,
+              dstY,
+              Math.min(255, pr + 10),
+              Math.min(255, pg + 14),
+              Math.min(255, pb + 18)
+            );
+          } else if (reloading && palId > 1) {
+            set(dstX, dstY, (pr * 0.88) | 0, (pg * 0.91) | 0, (pb * 0.96) | 0);
+          } else {
+            set(dstX, dstY, pr, pg, pb);
+          }
+        }
+      }
+
+      const ix = indexTip.x;
+      const iy = indexTip.y - (firing ? 2 : 0);
+      const tx = thumbTip.x;
+      const ty = thumbTip.y - (firing ? 1 : 0);
+
+      // Painted dark sky-blue ("celeste oscuro") nails + luminous aura on index & thumb tips
+      paintGlowHalo(set, tx, ty, firing ? 3.2 : 2.3, reloading, firing);
+      paintGlowHalo(set, ix, iy, firing ? 4.4 : 3.0, reloading, firing);
+
+      // Subtle curled finger nail glints
+      const knuckleX = side === -1 ? HAND_PAD_X + 34 : HAND_PAD_X + 12;
+      const knuckleY = HAND_PAD_Y + 35;
+      set(knuckleX, knuckleY, 16, 134, 208);
+      set(knuckleX, knuckleY + 6, 16, 134, 208);
+
+      // Dark sky-blue ray burst from index nail tip on firing frame
+      if (firing && !reloading) {
+        const inward = side === -1 ? 1 : -1;
+        const endX = Math.max(1, Math.min(W - 2, ix + inward * 12));
+        const endY = Math.max(1, iy - 7);
+        drawOrientedBoxScaled(set, W, H, ix, iy, endX, endY, 2.0, (u, v) => {
+          const zig = Math.sin(u * 14) * 0.35;
+          if (Math.abs(v - zig) > 0.72) return null;
+          if (Math.abs(v - zig) < 0.25) return [204, 246, 255];
+          return u < 0.6 ? [24, 162, 232] : [12, 118, 196];
+        });
+      }
+    });
+  };
+
+  return {
+    leftIdle: makeHandPose(leftDecoded, -1, LEFT_INDEX_TIP, LEFT_THUMB_TIP, false, false),
+    leftFire: makeHandPose(leftDecoded, -1, LEFT_INDEX_TIP, LEFT_THUMB_TIP, true, false),
+    leftReload: makeHandPose(leftDecoded, -1, LEFT_INDEX_TIP, LEFT_THUMB_TIP, false, true),
+    rightIdle: makeHandPose(rightDecoded, 1, RIGHT_INDEX_TIP, RIGHT_THUMB_TIP, false, false),
+    rightFire: makeHandPose(rightDecoded, 1, RIGHT_INDEX_TIP, RIGHT_THUMB_TIP, true, false),
+    rightReload: makeHandPose(rightDecoded, 1, RIGHT_INDEX_TIP, RIGHT_THUMB_TIP, false, true),
+  };
+}
+
 function buildBannerSprites(): [Uint32Array, Uint32Array] {
   const makeFrame = (swayDir: number) => {
     const arr = createCanvasSprite(SPRITE_SIZE, SPRITE_SIZE, (set) => {
@@ -2963,6 +3192,7 @@ export function getGameAssets(): GameAssets {
     projectiles: buildProjectiles(),
     weapons: buildWeaponViewmodels(),
     debugAxe: buildDebugMiniAxe(),
+    jojoHands: buildJojoHands(),
     faces: buildFaces(),
   };
   return cachedAssets;

@@ -14,7 +14,7 @@ export const DASH_IFRAME_GUARD_COOLDOWN = 0.65;
 export const CYBERDEMON_MAX_HP = 2600;
 export const SUCCUBUS_MAX_HP = 3800;
 export const HELLLORD_MAX_HP = 4200;
-export const V2_MAX_HP = 7200;
+export const V2_MAX_HP = 3600;
 export const CLICHE_MAX_ROUND = 25;
 
 export function getBossDisplayName(kind: EnemyKind): string {
@@ -46,7 +46,7 @@ export function extractBossHudList(enemies: ReadonlyArray<Enemy>): BossHudInfo[]
 
 export function getBossMaxHp(kind: EnemyKind, dlcMode: boolean, round = 0): number {
   if (kind === 'v2') {
-    return dlcMode && round >= 25 ? 9200 : V2_MAX_HP;
+    return dlcMode && round >= 25 ? 4600 : V2_MAX_HP;
   }
   if (kind === 'helllord') {
     return dlcMode && round === 20 ? 6400 : HELLLORD_MAX_HP;
@@ -73,7 +73,7 @@ export function getClicheBossDamageMultiplier(dlcMode: boolean, round: number): 
   if (round === 5) return 1.25;
   if (round === 10) return 1.28;
   if (round === 20) return 1.32;
-  if (round >= 25) return 1.35;
+  if (round >= 25) return 1.15;
   return 1;
 }
 
@@ -93,7 +93,7 @@ export function getClicheBossCooldownMultiplier(dlcMode: boolean, round: number)
   if (round === 5) return 0.85;
   if (round === 10) return 0.84;
   if (round === 20) return 0.82;
-  if (round >= 25) return 0.78;
+  if (round >= 25) return 0.92;
   return 1;
 }
 

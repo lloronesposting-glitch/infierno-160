@@ -11,9 +11,9 @@ interface HudOverlayProps {
 
 const BASE_WEAPON_IDS: WeaponId[] = [0, 1, 2, 3, 4];
 
-const FACE_NORMAL_SRC = '/assets/aistudio/image_e048e462.png';
-const FACE_PAIN_SRC = '/assets/aistudio/image_62317826.png';
-const FACE_DEBUG_SRC = '/assets/aistudio/image_cebe5b88.png';
+const FACE_NORMAL_SRC = '/sprites/face_normal.png';
+const FACE_PAIN_SRC = '/sprites/face_pain.png';
+const FACE_DEBUG_SRC = '/sprites/face_debug.png';
 const cleanedFaceCache = new Map<string, ImageData>();
 
 export const HudOverlay: React.FC<HudOverlayProps> = ({ hud, engineRef }) => {
@@ -44,6 +44,60 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({ hud, engineRef }) => {
     if (!c) return;
     const ctx = c.getContext('2d', { willReadFrequently: true });
     if (!ctx) return;
+
+    if (hud.jojoMode) {
+      const w = c.width;
+      const h = c.height;
+      ctx.clearRect(0, 0, w, h);
+      ctx.imageSmoothingEnabled = false;
+      const sx = w / 24;
+      const sy = h / 24;
+      const px = (x: number, y: number, pw: number, ph: number, col: string) => {
+        ctx.fillStyle = col;
+        ctx.fillRect(Math.round(x * sx), Math.round(y * sy), Math.max(1, Math.round(pw * sx)), Math.max(1, Math.round(ph * sy)));
+      };
+      // Johnny-inspired knit cap with dark outline & gold horseshoe emblem
+      px(3, 1, 18, 8, '#0b3b60');
+      px(4, 2, 16, 6, '#0284c7');
+      px(5, 2, 14, 2, '#38bdf8');
+      px(10, 3, 4, 4, '#facc15');
+      px(11, 4, 2, 2, '#0284c7');
+      // Blonde bangs peeking under cap
+      px(4, 7, 16, 2, '#eab308');
+      px(5, 8, 3, 3, '#facc15');
+      px(16, 8, 3, 3, '#facc15');
+      // Face
+      const skin = hud.faceMood === 'dead' ? '#9e7e72' : '#efc19b';
+      px(5, 9, 14, 12, skin);
+      px(6, 20, 12, 2, hud.faceMood === 'dead' ? '#7d625a' : '#d69e78');
+      // Brows & Eyes (celeste oscuro / glowing aura on rage)
+      px(6, 10, 4, 1.5, '#a16207');
+      px(14, 10, 4, 1.5, '#a16207');
+      if (hud.faceMood === 'dead') {
+        px(7, 12, 3, 2, '#334155');
+        px(14, 12, 3, 2, '#334155');
+      } else if (hud.faceMood === 'rage') {
+        px(6, 11.5, 4, 2.5, '#0369a1');
+        px(14, 11.5, 4, 2.5, '#0369a1');
+        px(7, 12, 2, 1.5, '#e0f2fe');
+        px(15, 12, 2, 1.5, '#e0f2fe');
+      } else {
+        px(7, 12, 3, 2, '#f8fafc');
+        px(14, 12, 3, 2, '#f8fafc');
+        px(8, 12, 1.5, 2, '#0284c7');
+        px(15, 12, 1.5, 2, '#0284c7');
+      }
+      // Mouth
+      if (hud.faceMood === 'pain') {
+        px(9, 17, 6, 3, '#7f1d1d');
+      } else if (hud.faceMood === 'rage') {
+        px(8, 17, 8, 2.5, '#1e293b');
+        px(9, 17.5, 6, 1.5, '#f8fafc');
+      } else {
+        px(9, 17.5, 6, 1.5, '#9a5a44');
+      }
+      return;
+    }
 
     const cached = cleanedFaceCache.get(faceSrc);
     if (cached) {
@@ -131,13 +185,13 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({ hud, engineRef }) => {
 
     cleanedFaceCache.set(faceSrc, imgData);
     ctx.putImageData(imgData, 0, 0);
-  }, [faceSrc]);
+  }, [faceSrc, hud.jojoMode, hud.faceMood]);
 
   useEffect(() => {
     if (hud.phase !== 'title') {
       drawCleanedFace();
     }
-  }, [faceSrc, hud.phase, drawCleanedFace]);
+  }, [faceSrc, hud.phase, hud.jojoMode, hud.faceMood, drawCleanedFace]);
 
   // Register automap canvas directly with the 60fps engine loop
   useEffect(() => {
@@ -211,6 +265,14 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({ hud, engineRef }) => {
                 <span className="font-mono-num text-[#fbbf24]">
                   ALT {hud.elevation * 10}m
                 </span>
+              )}
+              {hud.jojoMode && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span data-testid="hud-jojo-badge" className="text-[#38bdf8] font-bold">
+                    JOJO · ∞
+                  </span>
+                </>
               )}
               {hud.debugMode && (
                 <>
@@ -530,9 +592,16 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({ hud, engineRef }) => {
 
           {/* Active Ammo + Weapon Slots */}
           <div className="flex items-center gap-3">
-            <div className="text-right min-w-[78px]">
-              <div data-testid="hud-weapon-name" className="text-[10px] font-bold tracking-widest text-[#a6988e]">
-                {hud.weapon === 0
+            <div className="text-right min-w-[92px]">
+              <div
+                data-testid="hud-weapon-name"
+                className={`text-[10px] font-bold tracking-widest ${
+                  hud.jojoMode ? 'text-[#7dd3fc]' : 'text-[#a6988e]'
+                }`}
+              >
+                {hud.jojoMode
+                  ? 'FINGER GUNS'
+                  : hud.weapon === 0
                   ? hud.debugMode
                     ? 'MINI PLASMA'
                     : hud.plasmaAxe
@@ -540,9 +609,50 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({ hud, engineRef }) => {
                     : activeSpec.shortName
                   : activeSpec.shortName}
               </div>
-              <div data-testid="hud-ammo" className="font-mono-num text-xl font-bold leading-none text-[#fbbf24]">
-                {activeAmmo}
-              </div>
+              {hud.jojoMode ? (
+                hud.jojoReloadTimer > 0 ? (
+                  <div data-testid="hud-ammo" className="mt-0.5">
+                    <div className="font-mono-num text-xs font-bold leading-none text-[#38bdf8]">
+                      RECARGA {hud.jojoReloadTimer.toFixed(1)}s
+                    </div>
+                    <div className="mt-1 h-1.5 w-full bg-[#0b253a] overflow-hidden">
+                      <div
+                        className="h-full bg-[#0ea5e9]"
+                        style={{
+                          width: `${Math.max(0, Math.min(100, (1 - hud.jojoReloadTimer) * 100))}%`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div data-testid="hud-ammo" className="flex flex-col items-end">
+                    <div className="font-mono-num text-lg font-bold leading-none text-[#38bdf8]">
+                      {hud.jojoShotsLeft}/5 · ∞
+                    </div>
+                    <div className="mt-1 flex items-center gap-0.5">
+                      {[0, 1, 2, 3, 4].map((pip) => (
+                        <span
+                          key={pip}
+                          className={`h-1.5 w-2.5 border ${
+                            pip < hud.jojoShotsLeft
+                              ? 'border-[#bae6fd] bg-[#0284c7]'
+                              : 'border-[#16324a] bg-[#091826]'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                )
+              ) : (
+                <div
+                  data-testid="hud-ammo"
+                  className={`font-mono-num text-xl font-bold leading-none ${
+                    hud.jojoMode ? 'text-[#38bdf8]' : 'text-[#fbbf24]'
+                  }`}
+                >
+                  {hud.jojoMode ? '∞' : activeAmmo}
+                </div>
+              )}
             </div>
 
             <div className="pointer-events-auto flex items-center gap-1">
@@ -550,13 +660,18 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({ hud, engineRef }) => {
                 const spec = WEAPON_SPECS[wid];
                 const unlocked = hud.unlockedWeapons[wid];
                 const active = hud.weapon === wid;
+                const label = hud.jojoMode
+                  ? wid === 1
+                    ? 'Seleccionar Finger Guns'
+                    : `Bloqueado en modo Jojo (${spec.name})`
+                  : `Seleccionar ${spec.name}`;
                 return (
                   <button
                     key={wid}
                     type="button"
                     tabIndex={-1}
                     disabled={!unlocked}
-                    aria-label={`Seleccionar ${spec.name}`}
+                    aria-label={label}
                     data-testid={wid === 5 ? 'weapon-slot-6' : `weapon-slot-${spec.key}`}
                     onClick={(e) => {
                       e.currentTarget.blur();
@@ -566,6 +681,8 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({ hud, engineRef }) => {
                       active
                         ? wid === 5
                           ? 'border-[#ef4444] bg-[#450a0a] text-[#fca5a5]'
+                          : hud.jojoMode
+                          ? 'border-[#38bdf8] bg-[#082f49] text-[#bae6fd]'
                           : 'border-[#d9482b] bg-[#3b1712] text-[#fbbf24]'
                         : unlocked
                         ? 'border-[#2e2623] bg-[#1a1514] text-[#cfc4ba] hover:border-[#6e5b54]'

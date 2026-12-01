@@ -1,9 +1,17 @@
 import {
+  LEFT_INDEX_TIP,
+  LEFT_THUMB_TIP,
+  RIGHT_INDEX_TIP,
+  RIGHT_THUMB_TIP,
+} from './fingerHands';
+import {
   BOSS_SPRITE_SIZE,
   FLOOR_SIZE,
   GameAssets,
   HELLLORD_SPRITE_SIZE,
   IS_LITTLE_ENDIAN,
+  JOJO_HAND_H,
+  JOJO_HAND_W,
   packRgba,
   shadeColor,
   SPRITE_SIZE,
@@ -313,7 +321,12 @@ export class DoomRaycaster {
     swordComboStep = 0,
     pentagrams: ReadonlyArray<{ x: number; y: number }> = [],
     swordChargeRatio = 0,
-    plasmaAxe = false
+    plasmaAxe = false,
+    jojoMode = false,
+    jojoActiveHand = 0,
+    jojoReloading = false,
+    jojoReloadProgress = 0,
+    jojoFireProgress = 0
   ) {
     const rw = this.rw;
     const rh = this.rh;
@@ -1188,7 +1201,13 @@ export class DoomRaycaster {
         p.z,
         assets.projectiles[p.kind],
         SPRITE_SIZE,
-        p.kind === 'rocket' ? 0.74 : p.kind === 'heart_orb' ? 0.66 : 0.56,
+        p.kind === 'nail_ray'
+          ? 0.86
+          : p.kind === 'rocket'
+          ? 0.74
+          : p.kind === 'heart_orb'
+          ? 0.66
+          : 0.56,
         0,
         false,
         false,
@@ -1329,65 +1348,185 @@ export class DoomRaycaster {
 
     // 4. First-Person Pixel Weapon Viewmodel + Mid-Screen Diagonal Slash + Crisp Canvas Crosshair
     if (showWeapon) {
-      const hasPlasmaAxe = debugMode || plasmaAxe;
-      const wTex =
-        activeWeapon === 0 && hasPlasmaAxe
-          ? weaponFiring
-            ? assets.debugAxe.fire
-            : assets.debugAxe.idle
-          : weaponFiring
-          ? assets.weapons[activeWeapon].fire
-          : assets.weapons[activeWeapon].idle;
-      const isSword = activeWeapon === 5;
-      const dstW = (WEAPON_W * resScale * (isSword ? 1.22 : 1)) | 0;
-      const dstH = (WEAPON_H * resScale * (isSword ? 1.5 : 1)) | 0;
-      const baseX = ((rw - dstW) >> 1) + ((weaponBobX * resScale) | 0);
-      const baseY = rh - dstH + ((weaponBobY * resScale) | 0) + ((weaponRecoilY * resScale) | 0);
-      const swordChargeGlow = isSword && swordChargeRatio > 0 ? 1 + swordChargeRatio * 0.35 : 1;
-      const swordTintR = isSword && swordChargeRatio > 0 ? (swordChargeRatio * 55) | 0 : 0;
-      const swordTintG = isSword && swordChargeRatio > 0 ? (swordChargeRatio * 24) | 0 : 0;
-      const swordTintB = isSword && swordChargeRatio > 0 ? (swordChargeRatio * 20) | 0 : 0;
-      if (dstW === WEAPON_W && dstH === WEAPON_H) {
-        for (let wy = 0; wy < WEAPON_H; wy++) {
-          const sy = baseY + wy;
-          if (sy < 0 || sy >= rh) continue;
-          const rowOff = sy * rw;
-          const texOff = wy * WEAPON_W;
-          for (let wx = 0; wx < WEAPON_W; wx++) {
-            const sx = baseX + wx;
-            if (sx < 0 || sx >= rw) continue;
-            const c = wTex[texOff + wx];
-            if (c !== 0) {
-              pxBuf[rowOff + sx] =
-                swordChargeRatio > 0 && isSword
-                  ? shadeColor(c, swordChargeGlow, swordTintR, swordTintG, swordTintB)
-                  : c;
+      if (jojoMode) {
+        const handDstW = Math.round(JOJO_HAND_W * 0.9 * resScale);
+        const handDstH = Math.round(JOJO_HAND_H * 0.9 * resScale);
+        const fireCurve = weaponFiring ? Math.sin(Math.max(0, Math.min(1, jojoFireProgress)) * Math.PI) : 0;
+        const reloadCurve = jojoReloading ? Math.sin(Math.max(0, Math.min(1, jojoReloadProgress)) * Math.PI) : 0;
+
+        const drawHandWithAura = (
+          tex: Uint32Array,
+          baseX: number,
+          baseY: number,
+          indexTip: { x: number; y: number },
+          thumbTip: { x: number; y: number },
+          isFiringHand: boolean
+        ) => {
+          for (let wy = 0; wy < handDstH; wy++) {
+            const sy = baseY + wy;
+            if (sy < 0 || sy >= rh) continue;
+            const srcY = Math.min(JOJO_HAND_H - 1, ((wy / handDstH) * JOJO_HAND_H) | 0);
+            const rowOff = sy * rw;
+            const texOff = srcY * JOJO_HAND_W;
+            for (let wx = 0; wx < handDstW; wx++) {
+              const sx = baseX + wx;
+              if (sx < 0 || sx >= rw) continue;
+              const srcX = Math.min(JOJO_HAND_W - 1, ((wx / handDstW) * JOJO_HAND_W) | 0);
+              const c = tex[texOff + srcX];
+              if (c !== 0) {
+                pxBuf[rowOff + sx] = c;
+              }
             }
           }
-        }
+
+          // Live animated celeste oscuro nail aura shimmer around fingertip & thumb
+          const pulse = 0.5 + 0.5 * Math.sin(timeSec * (isFiringHand ? 26 : 6.5));
+          const tips = [
+            { x: indexTip.x, y: indexTip.y - (isFiringHand ? 2 : 0), rad: isFiringHand ? 5.6 : 3.4 },
+            { x: thumbTip.x, y: thumbTip.y - (isFiringHand ? 1 : 0), rad: isFiringHand ? 3.8 : 2.3 },
+          ];
+          for (const tip of tips) {
+            const cx = baseX + Math.round((tip.x / JOJO_HAND_W) * handDstW);
+            const cy = baseY + Math.round((tip.y / JOJO_HAND_H) * handDstH);
+            const rOut = tip.rad * resScale * (jojoReloading ? 0.72 + pulse * 0.25 : 0.92 + pulse * 0.28);
+            const rCore = Math.max(1.0, rOut * 0.34);
+            const minY = Math.max(0, Math.floor(cy - rOut));
+            const maxY = Math.min(rh - 1, Math.ceil(cy + rOut));
+            const minX = Math.max(0, Math.floor(cx - rOut));
+            const maxX = Math.min(rw - 1, Math.ceil(cx + rOut));
+            for (let py = minY; py <= maxY; py++) {
+              const rowOff = py * rw;
+              const dy = py - cy;
+              for (let px = minX; px <= maxX; px++) {
+                const dx = px - cx;
+                const d = Math.hypot(dx, dy);
+                if (d > rOut) continue;
+                const cur = pxBuf[rowOff + px];
+                const cr = cur & 255;
+                const cg = (cur >> 8) & 255;
+                const cb = (cur >> 16) & 255;
+                const falloff = 1 - d / rOut;
+                const alpha = jojoReloading ? falloff * 0.38 : d <= rCore ? 0.86 : falloff * (isFiringHand ? 0.72 : 0.5);
+                const tr = d <= rCore && !jojoReloading ? 186 : 16;
+                const tg = d <= rCore && !jojoReloading ? 244 : 138;
+                const tb = d <= rCore && !jojoReloading ? 255 : 214;
+                const nr = Math.min(255, (cr * (1 - alpha) + tr * alpha) | 0);
+                const ng = Math.min(255, (cg * (1 - alpha) + tg * alpha) | 0);
+                const nb = Math.min(255, (cb * (1 - alpha) + tb * alpha) | 0);
+                pxBuf[rowOff + px] = packRgba(nr, ng, nb);
+              }
+            }
+          }
+          if (jojoReloading) {
+            const cx = baseX + Math.round((indexTip.x / JOJO_HAND_W) * handDstW);
+            const cy = baseY + Math.round((indexTip.y / JOJO_HAND_H) * handDstH);
+            const orbitAng = timeSec * 11 + (indexTip === LEFT_INDEX_TIP ? 0 : Math.PI);
+            const ox = cx + Math.round(Math.cos(orbitAng) * 4.5 * resScale);
+            const oy = cy + Math.round(Math.sin(orbitAng) * 4.5 * resScale);
+            if (ox >= 0 && ox < rw && oy >= 0 && oy < rh) {
+              pxBuf[oy * rw + ox] = packRgba(174, 240, 255);
+            }
+          }
+        };
+
+        const bobX = (weaponBobX * resScale * 0.75) | 0;
+        const bobY = (weaponBobY * resScale * 0.75) | 0;
+        const reloadDipY = Math.round(reloadCurve * 15 * resScale);
+        const reloadTiltX = Math.round(reloadCurve * 5 * resScale);
+
+        const leftFiring = weaponFiring && !jojoReloading && jojoActiveHand === 0;
+        const rightFiring = weaponFiring && !jojoReloading && jojoActiveHand === 1;
+
+        const leftFloatX = Math.round(Math.sin(timeSec * 3.1) * 1.4 * resScale);
+        const leftFloatY = Math.round(Math.cos(timeSec * 2.4) * 1.6 * resScale);
+        const rightFloatX = Math.round(Math.sin(timeSec * 3.1 + 1.8) * 1.4 * resScale);
+        const rightFloatY = Math.round(Math.cos(timeSec * 2.4 + 1.4) * 1.6 * resScale);
+
+        const leftKickX = leftFiring ? Math.round(-fireCurve * 4.2 * resScale) : 0;
+        const leftKickY = leftFiring ? Math.round(-fireCurve * 7.5 * resScale) : 0;
+        const rightKickX = rightFiring ? Math.round(fireCurve * 4.2 * resScale) : 0;
+        const rightKickY = rightFiring ? Math.round(-fireCurve * 7.5 * resScale) : 0;
+
+        const leftTex = jojoReloading
+          ? assets.jojoHands.leftReload
+          : leftFiring
+          ? assets.jojoHands.leftFire
+          : assets.jojoHands.leftIdle;
+        const rightTex = jojoReloading
+          ? assets.jojoHands.rightReload
+          : rightFiring
+          ? assets.jojoHands.rightFire
+          : assets.jojoHands.rightIdle;
+
+        const leftBaseX = Math.round(4 * resScale) + bobX + leftFloatX + leftKickX - reloadTiltX;
+        const leftBaseY = rh - handDstH + Math.round(4 * resScale) + bobY + leftFloatY + leftKickY + reloadDipY;
+        const rightBaseX = rw - handDstW - Math.round(4 * resScale) + bobX + rightFloatX + rightKickX + reloadTiltX;
+        const rightBaseY = rh - handDstH + Math.round(4 * resScale) + bobY + rightFloatY + rightKickY + reloadDipY;
+
+        drawHandWithAura(leftTex, leftBaseX, leftBaseY, LEFT_INDEX_TIP, LEFT_THUMB_TIP, leftFiring);
+        drawHandWithAura(rightTex, rightBaseX, rightBaseY, RIGHT_INDEX_TIP, RIGHT_THUMB_TIP, rightFiring);
       } else {
-        for (let wy = 0; wy < dstH; wy++) {
-          const sy = baseY + wy;
-          if (sy < 0 || sy >= rh) continue;
-          const srcY = ((wy / dstH) * WEAPON_H) | 0;
-          const rowOff = sy * rw;
-          const texOff = srcY * WEAPON_W;
-          for (let wx = 0; wx < dstW; wx++) {
-            const sx = baseX + wx;
-            if (sx < 0 || sx >= rw) continue;
-            const srcX = ((wx / dstW) * WEAPON_W) | 0;
-            const c = wTex[texOff + srcX];
-            if (c !== 0) {
-              pxBuf[rowOff + sx] =
-                swordChargeRatio > 0 && isSword
-                  ? shadeColor(c, swordChargeGlow, swordTintR, swordTintG, swordTintB)
-                  : c;
+        const hasPlasmaAxe = debugMode || plasmaAxe;
+        const wTex =
+          activeWeapon === 0 && hasPlasmaAxe
+            ? weaponFiring
+              ? assets.debugAxe.fire
+              : assets.debugAxe.idle
+            : weaponFiring
+            ? assets.weapons[activeWeapon].fire
+            : assets.weapons[activeWeapon].idle;
+        const isSword = activeWeapon === 5;
+        const dstW = (WEAPON_W * resScale * (isSword ? 1.22 : 1)) | 0;
+        const dstH = (WEAPON_H * resScale * (isSword ? 1.5 : 1)) | 0;
+        const baseX = ((rw - dstW) >> 1) + ((weaponBobX * resScale) | 0);
+        const baseY = rh - dstH + ((weaponBobY * resScale) | 0) + ((weaponRecoilY * resScale) | 0);
+        const swordChargeGlow = isSword && swordChargeRatio > 0 ? 1 + swordChargeRatio * 0.35 : 1;
+        const swordTintR = isSword && swordChargeRatio > 0 ? (swordChargeRatio * 55) | 0 : 0;
+        const swordTintG = isSword && swordChargeRatio > 0 ? (swordChargeRatio * 24) | 0 : 0;
+        const swordTintB = isSword && swordChargeRatio > 0 ? (swordChargeRatio * 20) | 0 : 0;
+        if (dstW === WEAPON_W && dstH === WEAPON_H) {
+          for (let wy = 0; wy < WEAPON_H; wy++) {
+            const sy = baseY + wy;
+            if (sy < 0 || sy >= rh) continue;
+            const rowOff = sy * rw;
+            const texOff = wy * WEAPON_W;
+            for (let wx = 0; wx < WEAPON_W; wx++) {
+              const sx = baseX + wx;
+              if (sx < 0 || sx >= rw) continue;
+              const c = wTex[texOff + wx];
+              if (c !== 0) {
+                pxBuf[rowOff + sx] =
+                  swordChargeRatio > 0 && isSword
+                    ? shadeColor(c, swordChargeGlow, swordTintR, swordTintG, swordTintB)
+                    : c;
+              }
+            }
+          }
+        } else {
+          for (let wy = 0; wy < dstH; wy++) {
+            const sy = baseY + wy;
+            if (sy < 0 || sy >= rh) continue;
+            const srcY = ((wy / dstH) * WEAPON_H) | 0;
+            const rowOff = sy * rw;
+            const texOff = srcY * WEAPON_W;
+            for (let wx = 0; wx < dstW; wx++) {
+              const sx = baseX + wx;
+              if (sx < 0 || sx >= rw) continue;
+              const srcX = ((wx / dstW) * WEAPON_W) | 0;
+              const c = wTex[texOff + srcX];
+              if (c !== 0) {
+                pxBuf[rowOff + sx] =
+                  swordChargeRatio > 0 && isSword
+                    ? shadeColor(c, swordChargeGlow, swordTintR, swordTintG, swordTintB)
+                    : c;
+              }
             }
           }
         }
       }
 
-      if ((activeWeapon === 0 || isSword) && weaponFiring) {
+      const isSword = !jojoMode && activeWeapon === 5;
+      if (!jojoMode && (activeWeapon === 0 || isSword) && weaponFiring) {
         const cx = rw >> 1;
         const cy = halfH;
         const rad = (70 * Math.PI) / 180;

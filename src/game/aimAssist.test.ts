@@ -5,6 +5,7 @@ import {
   applyDamageWithShield,
   canBlockProjectile,
   computeMeleeSlashDamage,
+  computePredictiveAimAngle,
   computeV2TeleportSpot,
   ensureFreePosition,
   findAutoAimTarget,
@@ -13,6 +14,10 @@ import {
   hasLineOfSight,
   HIVE_THINK_BUDGET_PER_FRAME,
   isPositionClear,
+  JOJO_CLIP_SIZE,
+  JOJO_NAIL_DAMAGE_MULT,
+  JOJO_RELOAD_SECONDS,
+  computeJojoNailDamage,
   matchSecretCheatCode,
   MAX_ACTIVE_WORLD_DIST,
   MAX_ENEMY_PROJECTILES,
@@ -1134,21 +1139,21 @@ test('Super Armor unlocks at Round 5 with 200 cap and 50/50 split (no phantom da
   assert.equal(getBossMaxHp('cyberdemon', true, 15), 2600);
   assert.equal(getBossMaxHp('succubus', true, 15), 3800);
   assert.equal(getBossMaxHp('helllord', true, 20), 6400);
-  assert.equal(getBossMaxHp('v2', true, 25), 9200);
+  assert.equal(getBossMaxHp('v2', true, 25), 4600);
   assert.equal(getClicheBossDamageMultiplier(true, 5), 1.25);
   assert.equal(getClicheBossDamageMultiplier(true, 10), 1.28);
   assert.equal(getClicheBossDamageMultiplier(true, 15), 0.4);
   assert.equal(getClicheBossDamageMultiplier(true, 20), 1.32);
-  assert.equal(getClicheBossDamageMultiplier(true, 25), 1.35);
+  assert.equal(getClicheBossDamageMultiplier(true, 25), 1.15);
   assert.equal(getClicheBossCooldownMultiplier(true, 5), 0.85);
   assert.equal(getClicheBossCooldownMultiplier(true, 10), 0.84);
   assert.equal(getClicheBossCooldownMultiplier(true, 15), 1.9);
   assert.equal(getClicheBossCooldownMultiplier(true, 20), 0.82);
-  assert.equal(getClicheBossCooldownMultiplier(true, 25), 0.78);
+  assert.equal(getClicheBossCooldownMultiplier(true, 25), 0.92);
 
   // Round 25 spawns ONLY V2, ends the run with NO Round 26, and keeps Hell aesthetic exclusively at Round 20
   assert.equal(CLICHE_MAX_ROUND, 25);
-  assert.equal(V2_MAX_HP, 7200);
+  assert.equal(V2_MAX_HP, 3600);
   const w25 = buildClicheWave(25);
   assert.deepEqual(w25.spawns.map((s) => s.kind), ['v2']);
   assert.equal(isClicheFinalRound(25), true);
@@ -1186,12 +1191,34 @@ test('Super Armor unlocks at Round 5 with 200 cap and 50/50 split (no phantom da
   const resV2 = stepSharedHiveBrain([v2Enemy], 11.5, 5.5, 0, grid, w, h, 0, 0, 3);
   assert.equal(resV2.telegraphedKind, 'v2');
   assert.equal(v2Enemy.state, 'windup');
-  assert.ok(v2Enemy.stateTimer <= 0.21, 'V2 must wind up quickly');
-  assert.ok(Math.hypot(v2Enemy.steerX, v2Enemy.steerY) > 6.5, 'V2 must move at insane speed');
+  assert.ok(v2Enemy.stateTimer >= 0.42 && v2Enemy.stateTimer <= 0.56, 'V2 windup gives player clear reaction time');
+  assert.ok(Math.hypot(v2Enemy.steerX, v2Enemy.steerY) > 6.5, 'V2 moves quickly with lateral strafe');
 
-  const tpSpot = computeV2TeleportSpot(4.5, 5.5, 10.5, 8.5, 1, grid, w, h, undefined, 0.64);
-  assert.ok(tpSpot !== null, 'V2 must find a valid open arena flank teleport spot');
-  assert.ok(Math.hypot(tpSpot!.x - 4.5, tpSpot!.y - 5.5) >= 2.2, 'TP spot must relocate V2 meaningfully');
+  // When player gets too close (< 6.0), V2 actively backs away to maintain combat distance
+  const v2Close = makeEnemy({
+    id: 951,
+    kind: 'v2',
+    x: 6.5,
+    y: 5.5,
+    hp: V2_MAX_HP,
+    maxHp: V2_MAX_HP,
+    speed: 7.4,
+    radius: 0.64,
+    attackCooldown: 1.0,
+  });
+  stepSharedHiveBrain([v2Close], 10.0, 5.5, 0, grid, w, h, 0, 0, 3);
+  assert.ok(v2Close.steerX < -1.0, 'V2 backs away from player when distance < 6.0');
+
+  const tpSpot = computeV2TeleportSpot(4.5, 5.5, 11.0, 8.5, 1, grid, w, h, undefined, 0.64);
+  assert.ok(tpSpot !== null, 'V2 must find a valid short lateral teleport spot');
+  const shiftDist = Math.hypot(tpSpot!.x - 4.5, tpSpot!.y - 5.5);
+  const tpPlayerDist = Math.hypot(tpSpot!.x - 11.0, tpSpot!.y - 8.5);
+  assert.ok(shiftDist >= 1.8 && shiftDist <= 5.4, `V2 TP must be short <=5.4m shift, got ${shiftDist.toFixed(2)}`);
+  assert.ok(tpPlayerDist >= 5.6, `V2 TP must keep distance from player, got ${tpPlayerDist.toFixed(2)}`);
+  const uOrigX = (4.5 - 11.0) / Math.hypot(4.5 - 11.0, 5.5 - 8.5);
+  const uOrigY = (5.5 - 8.5) / Math.hypot(4.5 - 11.0, 5.5 - 8.5);
+  const forwardDot = ((tpSpot!.x - 11.0) * uOrigX + (tpSpot!.y - 8.5) * uOrigY) / tpPlayerDist;
+  assert.ok(forwardDot >= 0.45, `V2 TP must never spawn behind player (dot=${forwardDot.toFixed(2)})`);
 
   // Base axe weaponId 0 damage boosters propagate cleanly to Hacha de Plasma / Espada Roja (slot 5)
   const baseMods = createDefaultDlcModifiers();
@@ -1229,6 +1256,31 @@ test('Normal Mode buffs Cyberdemon & Lusty +30% in HP and damage, and clean V2 d
   assert.equal(shouldRevealListaEasterEgg('cyberdemon', false, false), false);
   assert.equal(shouldRevealListaEasterEgg('succubus', false, false), false);
 });
+
+test('Predictive boss aiming leads strafing players accurately for Cliche rounds 5/10/15/20', () => {
+  // Shooter at (0,0), target at (10,0) strafing +Y at 7.0 u/s, projectile speed 10.0 u/s
+  const staticAng = Math.atan2(0 - 0, 10 - 0);
+  const leadAng = computePredictiveAimAngle(0, 0, 10, 0, 0, 7.0, 10.0, 0.9, 0.68);
+  assert.ok(leadAng > staticAng + 0.35, `Expected strong positive lead angle for +Y strafing target, got ${leadAng}`);
+  assert.ok(leadAng < 0.75, `Lead angle should stay realistic inside interception cone, got ${leadAng}`);
+
+  // Stationary target yields exact bearing
+  const stillAng = computePredictiveAimAngle(2, 3, 9, 7, 0, 0, 10.0, 0.9, 0.68);
+  assert.ok(Math.abs(stillAng - Math.atan2(4, 7)) < 1e-6);
+});
+
+test('Jojo Easter Egg cheat matches "jojo" and computes 5x axe nail damage with 5-shot 1s reload', () => {
+  assert.deepEqual(matchSecretCheatCode('jojo'), { type: 'jojo' });
+  assert.deepEqual(matchSecretCheatCode('xxJOJO'), { type: 'jojo' });
+  assert.ok(SECRET_CHEAT_LIST.some((c) => c.code === 'jojo'));
+  assert.equal(JOJO_CLIP_SIZE, 5);
+  assert.equal(JOJO_RELOAD_SECONDS, 1.0);
+  assert.equal(JOJO_NAIL_DAMAGE_MULT, 5);
+  assert.equal(computeJojoNailDamage(1), WEAPON_SPECS[0].damage * 5);
+  assert.equal(computeJojoNailDamage(1), 275);
+  assert.equal(computeJojoNailDamage(1.25), Math.round(WEAPON_SPECS[0].damage * 1.25 * 5));
+});
+
 
 
 

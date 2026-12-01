@@ -121,6 +121,16 @@ export const WEAPON_SPECS: Record<WeaponId, WeaponSpec> = {
   },
 };
 
+export const JOJO_CLIP_SIZE = 5;
+export const JOJO_RELOAD_SECONDS = 1.0;
+export const JOJO_NAIL_DAMAGE_MULT = 5;
+export const JOJO_PROJECTILE_SPEED = 26;
+export const JOJO_SHOT_COOLDOWN = 0.17;
+
+export function computeJojoNailDamage(axeDamageMult = 1): number {
+  return Math.round(WEAPON_SPECS[0].damage * JOJO_NAIL_DAMAGE_MULT * Math.max(0.1, axeDamageMult));
+}
+
 export function normalizeAngle(angle: number): number {
   let a = angle;
   while (a > Math.PI) a -= Math.PI * 2;
@@ -824,6 +834,7 @@ export type SecretCheatAction =
   | { type: 'v2' }
   | { type: 'secretSword' }
   | { type: 'cliche' }
+  | { type: 'jojo' }
   | { type: 'list' };
 
 export function shouldRevealListaEasterEgg(
@@ -843,6 +854,7 @@ export const SECRET_CHEAT_LIST: ReadonlyArray<{ code: string; title: string; des
   { code: 'killall', title: 'Aniquilación', description: 'Elimina instantáneamente a todos los enemigos del sector.' },
   { code: 'lusty', title: 'Easter Egg · Súcubo Reina', description: 'Reemplaza al Cyberdemon por la Súcubo 256×256 en el Sector 5 de Campaña (+30% poder en Normal).' },
   { code: 'v2', title: 'Jefe Extra · V2', description: 'Reemplaza únicamente al jefe del Sector 5 por V2 en Modo Clásico.' },
+  { code: 'jojo', title: 'Easter Egg · Jojo Finger Guns', description: 'En la pantalla de inicio cambia de personaje: manos duales con uñas aura celeste oscuro (rayos ×5 hacha, 5 tiros + 1s recarga) y sin recoger armas.' },
   { code: 'sable', title: 'Espada de Plasma Roja', description: 'Arma secreta (6): largo alcance (4.15), +60% daño y barrido automático tipo hacha.' },
   { code: 'cliche', title: 'DLC · Cliche Survivor', description: 'Arena con pentagramas, Super Armadura R5, Hacha Plasma R10, Infierno R20 y Jefe Extra V2 en R25.' },
   { code: 'lista', title: 'Lista Secreta', description: 'Abre o cierra este catálogo oculto de códigos.' },
@@ -861,6 +873,7 @@ export function matchSecretCheatCode(buffer: string): SecretCheatAction | null {
   if (b.endsWith('killall')) return { type: 'killall' };
   if (b.endsWith('lusty')) return { type: 'lusty' };
   if (b.endsWith('v2')) return { type: 'v2' };
+  if (b.endsWith('jojo')) return { type: 'jojo' };
   if (b.endsWith('sable')) return { type: 'secretSword' };
   if (b.endsWith('cliche')) return { type: 'cliche' };
   if (b.endsWith('lista')) return { type: 'list' };
@@ -973,7 +986,7 @@ export function stepSharedHiveBrain(
         const enraged = e.hp <= e.maxHp * 0.5;
         const bossSpd =
           e.kind === 'v2'
-            ? e.speed * (enraged ? 1.38 : 1.08)
+            ? e.speed * (enraged ? 1.24 : 1.0)
             : e.kind === 'helllord'
             ? e.speed * (enraged ? 1.28 : 1.05)
             : e.speed * (enraged ? 1.25 : 1.0);
@@ -981,11 +994,11 @@ export function stepSharedHiveBrain(
         const sy = nx * e.strafeDir;
         const desired =
           e.kind === 'v2'
-            ? dist > 7.0
-              ? 1.05
-              : dist < 2.5
-              ? -0.45
-              : 0.32
+            ? dist > 9.5
+              ? 0.95
+              : dist < 6.0
+              ? -0.68
+              : 0.05
             : e.kind === 'helllord'
             ? dist > 6.5
               ? 1.02
@@ -1000,8 +1013,8 @@ export function stepSharedHiveBrain(
         const strafeW =
           e.kind === 'v2'
             ? dist > 12.0
-              ? 0.32
-              : 0.88
+              ? 0.35
+              : 0.96
             : e.kind === 'helllord'
             ? 0.68
             : e.kind === 'succubus'
@@ -1011,7 +1024,7 @@ export function stepSharedHiveBrain(
             : 0.45;
         e.steerX = (nx * desired + sx * strafeW) * bossSpd;
         e.steerY = (ny * desired + sy * strafeW) * bossSpd;
-        const meleeTriggerDist = e.kind === 'helllord' ? 3.25 : e.kind === 'v2' ? 2.85 : 2.65;
+        const meleeTriggerDist = e.kind === 'helllord' ? 3.25 : e.kind === 'v2' ? 2.65 : 2.65;
         if (e.attackCooldown <= 0 && (dist < meleeTriggerDist || canFireRanged)) {
           if (e.kind === 'v2') {
             e.attackPattern = dist < meleeTriggerDist ? 1 : (e.attackPattern + 1) % 3;
@@ -1026,11 +1039,11 @@ export function stepSharedHiveBrain(
             e.kind === 'v2'
               ? e.attackPattern === 1
                 ? enraged
-                  ? 0.13
-                  : 0.17
+                  ? 0.42
+                  : 0.50
                 : enraged
-                ? 0.16
-                : 0.21
+                ? 0.46
+                : 0.55
               : e.kind === 'helllord'
               ? e.attackPattern === 1
                 ? enraged
@@ -1123,6 +1136,36 @@ export function stepSharedHiveBrain(
   };
 }
 
+export function computePredictiveAimAngle(
+  shooterX: number,
+  shooterY: number,
+  targetX: number,
+  targetY: number,
+  targetVx: number,
+  targetVy: number,
+  projSpeed: number,
+  leadFactor = 0.88,
+  maxLeadTime = 0.65
+): number {
+  const safeSpd = Math.max(1, projSpeed);
+  let dx = targetX - shooterX;
+  let dy = targetY - shooterY;
+  let dist = Math.hypot(dx, dy);
+  let t = Math.min(maxLeadTime, dist / safeSpd);
+  let predX = targetX + targetVx * t * leadFactor;
+  let predY = targetY + targetVy * t * leadFactor;
+
+  // Second pass refines time-of-flight to the intercepted position
+  dx = predX - shooterX;
+  dy = predY - shooterY;
+  dist = Math.hypot(dx, dy);
+  t = Math.min(maxLeadTime, dist / safeSpd);
+  predX = targetX + targetVx * t * leadFactor;
+  predY = targetY + targetVy * t * leadFactor;
+
+  return Math.atan2(predY - shooterY, predX - shooterX);
+}
+
 export function computeV2TeleportSpot(
   v2X: number,
   v2Y: number,
@@ -1135,33 +1178,56 @@ export function computeV2TeleportSpot(
   elevations: number[] | undefined,
   radius = 0.64
 ): { x: number; y: number; z: number } | null {
-  const baseAng = Math.atan2(v2Y - playerY, v2X - playerX);
+  const pvx = v2X - playerX;
+  const pvy = v2Y - playerY;
+  const pvDist = Math.max(0.01, Math.hypot(pvx, pvy));
+  const ux = pvx / pvDist;
+  const uy = pvy / pvDist;
+  // Perpendicular left/right axis relative to player-V2 sightline
+  const tx = -uy;
+  const ty = ux;
   const dir = strafeDir >= 0 ? 1 : -1;
-  const angleOffsets = [dir * 1.45, -dir * 1.45, dir * 2.25, -dir * 2.25, Math.PI, dir * 0.85, -dir * 0.85];
-  const radii = [5.4, 6.8, 4.2];
 
-  for (let ri = 0; ri < radii.length; ri++) {
-    const r = radii[ri];
-    for (let ai = 0; ai < angleOffsets.length; ai++) {
-      const ang = baseAng + angleOffsets[ai];
-      const cx = playerX + Math.cos(ang) * r;
-      const cy = playerY + Math.sin(ang) * r;
-      const gx = Math.floor(cx);
-      const gy = Math.floor(cy);
-      if (isWallCell(grid, mapW, mapH, gx, gy)) continue;
+  // Keep V2 at medium-long combat distance (never point-blank, never behind the player)
+  const targetPlayerDist = Math.max(6.4, Math.min(10.5, pvDist));
+  const lateralOffsets = [dir * 4.4, dir * 3.5, -dir * 4.4, -dir * 3.5, dir * 2.8, -dir * 2.8];
 
-      const groundZ = getGroundElevation(elevations, mapW, mapH, cx, cy);
-      const free = ensureFreePosition(cx, cy, radius, grid, mapW, mapH, elevations, groundZ, 0.42);
-      const fgx = Math.floor(free.x);
-      const fgy = Math.floor(free.y);
-      if (isWallCell(grid, mapW, mapH, fgx, fgy)) continue;
-      if (Math.hypot(free.x - v2X, free.y - v2Y) < 2.2) continue;
-      if (Math.hypot(free.x - playerX, free.y - playerY) < 3.0) continue;
-      if (!hasLineOfSight(grid, mapW, mapH, free.x, free.y, playerX, playerY)) continue;
+  for (let i = 0; i < lateralOffsets.length; i++) {
+    const lat = lateralOffsets[i];
+    const rawX = playerX + ux * targetPlayerDist + tx * lat;
+    const rawY = playerY + uy * targetPlayerDist + ty * lat;
+    const rdx = rawX - playerX;
+    const rdy = rawY - playerY;
+    const rLen = Math.max(0.01, Math.hypot(rdx, rdy));
+    const cx = playerX + (rdx / rLen) * targetPlayerDist;
+    const cy = playerY + (rdy / rLen) * targetPlayerDist;
 
-      const fz = getGroundElevation(elevations, mapW, mapH, free.x, free.y);
-      return { x: free.x, y: free.y, z: fz };
-    }
+    const gx = Math.floor(cx);
+    const gy = Math.floor(cy);
+    if (isWallCell(grid, mapW, mapH, gx, gy)) continue;
+
+    const groundZ = getGroundElevation(elevations, mapW, mapH, cx, cy);
+    const free = ensureFreePosition(cx, cy, radius, grid, mapW, mapH, elevations, groundZ, 0.42);
+    const fgx = Math.floor(free.x);
+    const fgy = Math.floor(free.y);
+    if (isWallCell(grid, mapW, mapH, fgx, fgy)) continue;
+
+    const shiftDist = Math.hypot(free.x - v2X, free.y - v2Y);
+    if (shiftDist < 1.8 || shiftDist > 5.4) continue;
+
+    const fdx = free.x - playerX;
+    const fdy = free.y - playerY;
+    const newPlayerDist = Math.hypot(fdx, fdy);
+    if (newPlayerDist < 5.6) continue;
+
+    // Never teleport behind the player's side of the arena relative to V2's current bearing
+    const forwardDot = (fdx * ux + fdy * uy) / Math.max(0.01, newPlayerDist);
+    if (forwardDot < 0.45) continue;
+
+    if (!hasLineOfSight(grid, mapW, mapH, free.x, free.y, playerX, playerY)) continue;
+
+    const fz = getGroundElevation(elevations, mapW, mapH, free.x, free.y);
+    return { x: free.x, y: free.y, z: fz };
   }
   return null;
 }
