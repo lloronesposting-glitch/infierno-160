@@ -11,9 +11,11 @@ interface HudOverlayProps {
 
 const BASE_WEAPON_IDS: WeaponId[] = [0, 1, 2, 3, 4];
 
-const FACE_NORMAL_SRC = '/sprites/face_normal.png';
-const FACE_PAIN_SRC = '/sprites/face_pain.png';
-const FACE_DEBUG_SRC = '/sprites/face_debug.png';
+import { FACE_NORMAL_DATA_URL, FACE_PAIN_DATA_URL, FACE_DEBUG_DATA_URL } from '../game/faceData';
+
+const FACE_NORMAL_SRC = FACE_NORMAL_DATA_URL;
+const FACE_PAIN_SRC = FACE_PAIN_DATA_URL;
+const FACE_DEBUG_SRC = FACE_DEBUG_DATA_URL;
 const cleanedFaceCache = new Map<string, ImageData>();
 
 export const HudOverlay: React.FC<HudOverlayProps> = ({ hud, engineRef }) => {

@@ -51,6 +51,7 @@ jobs:
           name: INFERNO-160-Windows
           path: |
             release/*.exe
+            release/*.html
             release/*.zip
             release/*.yml
           if-no-files-found: warn
@@ -61,4 +62,5 @@ jobs:
         with:
           files: |
             release/*.exe
+            release/*.html
             release/*.zip
